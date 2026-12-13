@@ -9,8 +9,6 @@ APP_HOME=$(
 APP_NAME="Gradle"
 APP_BASE_NAME=${0##*/}
 
-DEFAULT_JVM_OPTS='"-Xmx64m" "-Xms64m"'
-
 EXECUTABLE="$APP_HOME/gradlew"
 if [ ! -x "$EXECUTABLE" ]; then
     chmod +x "$EXECUTABLE" 2>/dev/null || true
@@ -18,7 +16,7 @@ fi
 
 CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
 
-exec java $DEFAULT_JVM_OPTS \
+exec java -Xmx512m -Xms128m \
     "-Dorg.gradle.appname=$APP_BASE_NAME" \
     -classpath "$CLASSPATH" \
     org.gradle.wrapper.GradleWrapperMain \
