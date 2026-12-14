@@ -1,9 +1,12 @@
 package com.nigran.attendance
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,9 +56,15 @@ import com.nigran.attendance.data.StudentEntity
 import com.nigran.attendance.ui.AddStudentScreen
 import com.nigran.attendance.ui.AppLanguage
 import com.nigran.attendance.ui.AttendanceScreen
+import com.nigran.attendance.ui.ClassListScreen
+import com.nigran.attendance.ui.groupStudentsByClass
 import com.nigran.attendance.ui.stringsFor
 import com.nigran.attendance.voice.VoiceAnnouncer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,8 +72,34 @@ import java.util.Locale
 private enum class NigranRoute {
     HOME,
     ADD_STUDENT,
-    ATTENDANCE
+    CLASS_LIST,
+    CLASS_ATTENDANCE
 }
+
+private fun currentDateKey(): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+/**
+ * گیلری وغیرہ (content://) سے آئی تصویر کو ایپ کی اپنی اسٹوریج میں کاپی کرتا ہے۔
+ * کیمرے سے لی گئی تصویر پہلے ہی ایپ کی اسٹوریج میں ہوتی ہے، اسے دوبارہ کاپی نہیں کرتا۔
+ */
+private suspend fun keepIdCardInInternalStorage(context: Context, uriString: String): String =
+    withContext(Dispatchers.IO) {
+        if (uriString.isBlank()) return@withContext ""
+        val source = Uri.parse(uriString)
+        if (source.scheme != "content") return@withContext uriString
+        try {
+            val dir = File(context.filesDir, "id_cards").apply { mkdirs() }
+            val target = File(dir, "id_${System.currentTimeMillis()}.jpg")
+            val copied = context.contentResolver.openInputStream(source)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+                true
+            } ?: false
+            if (copied) Uri.fromFile(target).toString() else uriString
+        } catch (_: Exception) {
+            uriString
+        }
+    }
 
 class MainActivity : ComponentActivity() {
 
@@ -93,6 +129,7 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
 
     var language by remember { mutableStateOf(AppLanguage.URDU) }
     var currentRoute by remember { mutableStateOf(NigranRoute.HOME) }
+    var selectedClassKey by remember { mutableStateOf<String?>(null) }
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -111,19 +148,40 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
     }
 
     val strings = remember(language) { stringsFor(language) }
-    val todayKey = remember {
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    // تاریخ ہر منٹ چیک: ایپ کھلی رہے تو اگلے دن نئی حاضری شروع ہو
+    var todayKey by remember { mutableStateOf(currentDateKey()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            val key = currentDateKey()
+            if (key != todayKey) todayKey = key
+        }
     }
 
     val students by dao.observeStudents().collectAsState(initial = emptyList())
-    val todayRecords by dao.observeAttendanceForDate(todayKey).collectAsState(initial = emptyList())
+    val todayFlow = remember(todayKey) { dao.observeAttendanceForDate(todayKey) }
+    val todayRecords by todayFlow.collectAsState(initial = emptyList())
     val schedule by dao.observeSchedule().collectAsState(initial = AttendanceScheduleEntity())
 
     val activeSchedule = schedule ?: AttendanceScheduleEntity()
+    val classGroups = remember(students) { groupStudentsByClass(students) }
+    val presentTodayIds = remember(todayRecords) {
+        todayRecords.filter { it.status == "PRESENT" }.map { it.studentId }.toSet()
+    }
+
     val layoutDirection = if (language == AppLanguage.URDU) {
         LayoutDirection.Rtl
     } else {
         LayoutDirection.Ltr
+    }
+
+    // سسٹم بیک بٹن: ایک قدم پیچھے
+    BackHandler(enabled = currentRoute != NigranRoute.HOME) {
+        currentRoute = when (currentRoute) {
+            NigranRoute.CLASS_ATTENDANCE -> NigranRoute.CLASS_LIST
+            else -> NigranRoute.HOME
+        }
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
@@ -135,12 +193,12 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
                         onSelectLanguage = { language = it },
                         strings = strings,
                         studentCount = students.size,
-                        presentCount = todayRecords.count { it.status == "PRESENT" },
+                        presentCount = presentTodayIds.size,
                         onStartAttendance = {
                             if (!hasCameraPermission) {
                                 requestCameraPermission()
                             }
-                            currentRoute = NigranRoute.ATTENDANCE
+                            currentRoute = NigranRoute.CLASS_LIST
                         },
                         onOpenAddStudent = {
                             currentRoute = NigranRoute.ADD_STUDENT
@@ -154,12 +212,18 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
                         hasCameraPermission = hasCameraPermission,
                         onRequestCameraPermission = requestCameraPermission,
                         onBack = { currentRoute = NigranRoute.HOME },
-                        onSaveStudent = { qrCode, idCardUri, parentWhatsapp ->
+                        existingStudents = students,
+                        onSaveStudent = { qrCode, idCardUri, name, fatherName, className, idNumber, parentWhatsapp ->
                             scope.launch {
+                                val storedUri = keepIdCardInInternalStorage(context, idCardUri)
                                 dao.insertStudent(
                                     StudentEntity(
                                         qrCode = qrCode,
-                                        idCardImageUri = idCardUri,
+                                        idCardImageUri = storedUri,
+                                        name = name,
+                                        fatherName = fatherName,
+                                        className = className,
+                                        idNumber = idNumber,
                                         parentWhatsapp = parentWhatsapp
                                     )
                                 )
@@ -169,85 +233,122 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
                     )
                 }
 
-                NigranRoute.ATTENDANCE -> {
-                    AttendanceScreen(
-                        language = language,
+                NigranRoute.CLASS_LIST -> {
+                    ClassListScreen(
                         strings = strings,
-                        hasCameraPermission = hasCameraPermission,
-                        students = students,
-                        todayRecords = todayRecords,
-                        schedule = activeSchedule,
-                        onRequestCameraPermission = requestCameraPermission,
-                        onUpdateSchedule = { startTime, endTime ->
-                            scope.launch {
-                                dao.saveSchedule(
-                                    activeSchedule.copy(
-                                        startingTimeText = startTime,
-                                        endingTimeText = endTime
-                                    )
-                                )
-                            }
-                        },
-                        onMarkPresent = { student, isManual ->
-                            scope.launch {
-                                val existing = dao.getAttendanceForStudentOnDate(todayKey, student.id)
-                                if (existing == null || existing.status != "PRESENT") {
-                                    dao.insertAttendance(
-                                        AttendanceEntity(
-                                            id = existing?.id ?: 0,
-                                            dateKey = todayKey,
-                                            studentId = student.id,
-                                            qrCode = student.qrCode,
-                                            timestampMillis = System.currentTimeMillis(),
-                                            status = "PRESENT",
-                                            isManual = isManual,
-                                            whatsappNotified = false
-                                        )
-                                    )
-                                }
-                                voiceAnnouncer.announceAttendance(
-                                    language = language,
-                                    wordToSpeak = strings.spokenPresentWord
-                                )
-                            }
-                        },
-                        onEndAttendanceEarly = { absentStudents ->
-                            scope.launch {
-                                dao.saveSchedule(activeSchedule.copy(isClosedEarly = true))
-                                val now = System.currentTimeMillis()
-                                for (absent in absentStudents) {
-                                    val existing = dao.getAttendanceForStudentOnDate(todayKey, absent.id)
-                                    if (existing == null) {
-                                        dao.insertAttendance(
-                                            AttendanceEntity(
-                                                dateKey = todayKey,
-                                                studentId = absent.id,
-                                                qrCode = absent.qrCode,
-                                                timestampMillis = now,
-                                                status = "ABSENT",
-                                                isManual = false,
-                                                whatsappNotified = true
-                                            )
-                                        )
-                                    }
-                                }
-                                val firstAbsent = absentStudents.firstOrNull()
-                                if (firstAbsent != null) {
-                                    val alertText = WhatsAppNotifier.buildAbsentMessage(
-                                        language = language,
-                                        absentTemplate = strings.absentMessageTemplate,
-                                        qrCode = firstAbsent.qrCode
-                                    )
-                                    WhatsAppNotifier.openWhatsAppChat(
-                                        context = context,
-                                        rawPhone = firstAbsent.parentWhatsapp,
-                                        message = alertText
-                                    )
-                                }
-                            }
+                        classGroups = classGroups,
+                        presentStudentIds = presentTodayIds,
+                        onSelectClass = { key ->
+                            selectedClassKey = key
+                            currentRoute = NigranRoute.CLASS_ATTENDANCE
                         },
                         onBack = { currentRoute = NigranRoute.HOME }
                     )
+                }
+
+                NigranRoute.CLASS_ATTENDANCE -> {
+                    val group = classGroups.firstOrNull { it.key == selectedClassKey }
+                    if (group == null) {
+                        ClassListScreen(
+                            strings = strings,
+                            classGroups = classGroups,
+                            presentStudentIds = presentTodayIds,
+                            onSelectClass = { key ->
+                                selectedClassKey = key
+                                currentRoute = NigranRoute.CLASS_ATTENDANCE
+                            },
+                            onBack = { currentRoute = NigranRoute.HOME }
+                        )
+                    } else {
+                        val classIds = group.students.map { it.id }.toSet()
+                        // اس کلاس کی حاضری آج ختم ہو چکی ہو تو کیمرہ بند
+                        val closedToday = todayRecords.any {
+                            it.status == "ABSENT" && it.studentId in classIds
+                        }
+
+                        AttendanceScreen(
+                            language = language,
+                            strings = strings,
+                            classTitle = group.displayName,
+                            hasCameraPermission = hasCameraPermission,
+                            students = group.students,
+                            todayRecords = todayRecords,
+                            schedule = activeSchedule,
+                            isClosed = closedToday,
+                            onRequestCameraPermission = requestCameraPermission,
+                            onUpdateSchedule = { startTime, endTime ->
+                                scope.launch {
+                                    dao.saveSchedule(
+                                        activeSchedule.copy(
+                                            startingTimeText = startTime,
+                                            endingTimeText = endTime
+                                        )
+                                    )
+                                }
+                            },
+                            onMarkPresent = { student, isManual ->
+                                scope.launch {
+                                    val existing = dao.getAttendanceForStudentOnDate(todayKey, student.id)
+                                    // پہلے سے حاضر ہو تو دوبارہ آواز/ریکارڈ نہیں
+                                    if (existing == null || existing.status != "PRESENT") {
+                                        dao.insertAttendance(
+                                            AttendanceEntity(
+                                                id = existing?.id ?: 0,
+                                                dateKey = todayKey,
+                                                studentId = student.id,
+                                                qrCode = student.qrCode,
+                                                timestampMillis = System.currentTimeMillis(),
+                                                status = "PRESENT",
+                                                isManual = isManual,
+                                                whatsappNotified = false
+                                            )
+                                        )
+                                        voiceAnnouncer.announceAttendance(
+                                            language = language,
+                                            wordToSpeak = strings.spokenPresentWord
+                                        )
+                                    }
+                                }
+                            },
+                            onEndAttendanceEarly = { absentStudents ->
+                                scope.launch {
+                                    val now = System.currentTimeMillis()
+                                    for (absent in absentStudents) {
+                                        val existing = dao.getAttendanceForStudentOnDate(todayKey, absent.id)
+                                        if (existing == null) {
+                                            dao.insertAttendance(
+                                                AttendanceEntity(
+                                                    dateKey = todayKey,
+                                                    studentId = absent.id,
+                                                    qrCode = absent.qrCode,
+                                                    timestampMillis = now,
+                                                    status = "ABSENT",
+                                                    isManual = false,
+                                                    whatsappNotified = false
+                                                )
+                                            )
+                                        }
+                                    }
+                                    // واٹس ایپ ایک وقت میں ایک ہی چیٹ کھولتا ہے؛
+                                    // باقی غیر حاضر طلبہ کو فہرست کے بھیجنے والے بٹن سے اطلاع بھیجیں۔
+                                    val firstAbsent = absentStudents.firstOrNull()
+                                    if (firstAbsent != null) {
+                                        val alertText = WhatsAppNotifier.buildAbsentMessage(
+                                            language = language,
+                                            absentTemplate = strings.absentMessageTemplate,
+                                            studentName = firstAbsent.name
+                                        )
+                                        WhatsAppNotifier.openWhatsAppChat(
+                                            context = context,
+                                            rawPhone = firstAbsent.parentWhatsapp,
+                                            message = alertText
+                                        )
+                                    }
+                                }
+                            },
+                            onBack = { currentRoute = NigranRoute.CLASS_LIST }
+                        )
+                    }
                 }
             }
         }
@@ -281,7 +382,7 @@ private fun HomeScreen(
                 fontWeight = FontWeight.Bold
             )
 
-            // Language Switcher: Urdu / English
+            // زبان: اردو / English
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -314,7 +415,7 @@ private fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = strings.addStudent,
+                            text = strings.totalStudents,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -334,31 +435,12 @@ private fun HomeScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Primary Action: Start Attendance
+            // طالبعلم کا اندراج
             Button(
-                onClick = onStartAttendance,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.CameraAlt,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = strings.startAttendance,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // Secondary Action: Add Student
-            OutlinedButton(
                 onClick = onOpenAddStudent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(58.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.PersonAdd,
@@ -367,6 +449,25 @@ private fun HomeScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = strings.addStudent,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // حاضری شروع کریں
+            OutlinedButton(
+                onClick = onStartAttendance,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CameraAlt,
+                    contentDescription = null
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = strings.startAttendance,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

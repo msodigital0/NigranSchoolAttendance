@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,10 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.HowToReg
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,6 +30,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nigran.attendance.alerts.WhatsAppNotifier
@@ -58,15 +61,18 @@ import com.nigran.attendance.data.AttendanceScheduleEntity
 import com.nigran.attendance.data.StudentEntity
 import kotlinx.coroutines.delay
 
+/** ایک کلاس کی حاضری۔ students میں صرف اسی کلاس کے طلبہ آتے ہیں۔ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceScreen(
     language: AppLanguage,
     strings: LocalizedStrings,
+    classTitle: String,
     hasCameraPermission: Boolean,
     students: List<StudentEntity>,
     todayRecords: List<AttendanceEntity>,
     schedule: AttendanceScheduleEntity,
+    isClosed: Boolean,
     onRequestCameraPermission: () -> Unit,
     onUpdateSchedule: (startingTime: String, endingTime: String) -> Unit,
     onMarkPresent: (student: StudentEntity, isManual: Boolean) -> Unit,
@@ -74,20 +80,34 @@ fun AttendanceScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+
     var startTimeText by remember(schedule.startingTimeText) { mutableStateOf(schedule.startingTimeText) }
     var endTimeText by remember(schedule.endingTimeText) { mutableStateOf(schedule.endingTimeText) }
     var flashedStudent by remember { mutableStateOf<StudentEntity?>(null) }
     var showManualDialog by remember { mutableStateOf(false) }
+    var showEndConfirm by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
-    val presentStudentIds = remember(todayRecords) {
-        todayRecords.filter { it.status == "PRESENT" }.map { it.studentId }.toSet()
+    val classIds = remember(students) { students.map { it.id }.toSet() }
+    val presentStudentIds = remember(todayRecords, classIds) {
+        todayRecords
+            .filter { it.status == "PRESENT" && it.studentId in classIds }
+            .map { it.studentId }
+            .toSet()
     }
     val absentStudents = remember(students, presentStudentIds) {
         students.filter { it.id !in presentStudentIds }
     }
 
-    // Show scanned/marked student ID card on screen for exactly 2 seconds
+    // وقت کے خانے: ٹائپنگ رکنے کے 0.7 سیکنڈ بعد محفوظ
+    LaunchedEffect(startTimeText, endTimeText) {
+        if (startTimeText != schedule.startingTimeText || endTimeText != schedule.endingTimeText) {
+            delay(700L)
+            onUpdateSchedule(startTimeText, endTimeText)
+        }
+    }
+
+    // ID کارڈ ٹھیک 2 سیکنڈ اسکرین پر
     LaunchedEffect(flashedStudent) {
         if (flashedStudent != null) {
             delay(2000L)
@@ -95,12 +115,15 @@ fun AttendanceScreen(
         }
     }
 
+    // وقت ہمیشہ بائیں سے دائیں (09:00 AM) دکھے، چاہے اسکرین اردو ہو
+    val timeTextStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr)
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = strings.startAttendance,
+                        text = displayClassName(classTitle, strings.classWord),
                         fontWeight = FontWeight.Bold
                     )
                 },
@@ -122,7 +145,7 @@ fun AttendanceScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Starting Time & Ending Time Card
+            // 1. حاضری کا وقت
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -144,29 +167,25 @@ fun AttendanceScreen(
                     ) {
                         OutlinedTextField(
                             value = startTimeText,
-                            onValueChange = {
-                                startTimeText = it
-                                onUpdateSchedule(startTimeText, endTimeText)
-                            },
+                            onValueChange = { startTimeText = it },
                             modifier = Modifier.weight(1f),
                             label = { Text(strings.startingTimeLabel) },
+                            textStyle = timeTextStyle,
                             singleLine = true
                         )
                         OutlinedTextField(
                             value = endTimeText,
-                            onValueChange = {
-                                endTimeText = it
-                                onUpdateSchedule(startTimeText, endTimeText)
-                            },
+                            onValueChange = { endTimeText = it },
                             modifier = Modifier.weight(1f),
                             label = { Text(strings.endingTimeLabel) },
+                            textStyle = timeTextStyle,
                             singleLine = true
                         )
                     }
                 }
             }
 
-            // 2. Front Camera Live QR Scanner + 2-Second ID Card Flash Overlay
+            // 2. فرنٹ کیمرہ QR اسکینر + 2 سیکنڈ ID کارڈ
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -174,7 +193,7 @@ fun AttendanceScreen(
                 border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (hasCameraPermission && !schedule.isClosedEarly) {
+                    if (hasCameraPermission && !isClosed) {
                         FrontCameraQrScanner(
                             isScanningEnabled = flashedStudent == null,
                             onQrDetected = { scannedQr ->
@@ -184,9 +203,9 @@ fun AttendanceScreen(
                                 if (matched != null) {
                                     flashedStudent = matched
                                     onMarkPresent(matched, false)
-                                    statusBanner = "${matched.qrCode} • ${strings.presentStatus}"
+                                    statusBanner = "${matched.name} • ${strings.presentStatus}"
                                 } else {
-                                    statusBanner = "QR not registered: $scannedQr"
+                                    statusBanner = "${strings.qrNotInClass}: $scannedQr"
                                 }
                             }
                         )
@@ -198,10 +217,10 @@ fun AttendanceScreen(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("Camera permission is required for front QR scanning")
+                            Text(strings.cameraNeeded)
                             Spacer(modifier = Modifier.height(8.dp))
                             Button(onClick = onRequestCameraPermission) {
-                                Text("Allow Camera")
+                                Text(strings.allowCamera)
                             }
                         }
                     } else {
@@ -216,7 +235,6 @@ fun AttendanceScreen(
                         }
                     }
 
-                    // 2-Second Student ID Card Overlay
                     val activeCardStudent = flashedStudent
                     if (activeCardStudent != null) {
                         Box(
@@ -233,10 +251,10 @@ fun AttendanceScreen(
                                 if (activeCardStudent.idCardImageUri.isNotBlank()) {
                                     AsyncImage(
                                         model = Uri.parse(activeCardStudent.idCardImageUri),
-                                        contentDescription = activeCardStudent.qrCode,
+                                        contentDescription = activeCardStudent.name,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(160.dp),
+                                            .height(150.dp),
                                         contentScale = ContentScale.Fit
                                     )
                                 }
@@ -250,7 +268,7 @@ fun AttendanceScreen(
                                         tint = Color(0xFF4CAF50)
                                     )
                                     Text(
-                                        text = "${activeCardStudent.qrCode} — ${strings.spokenPresentWord}",
+                                        text = "${activeCardStudent.name} — ${strings.spokenPresentWord}",
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.titleMedium
@@ -271,37 +289,42 @@ fun AttendanceScreen(
                 )
             }
 
-            // 3. Manual Attendance & End Attendance Buttons
+            // 3. مینول حاضری اور حاضری ختم
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = { showManualDialog = true },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
                     Icon(imageVector = Icons.Default.HowToReg, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = strings.manualAttendanceButton)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = strings.manualAttendanceButton,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Button(
-                    onClick = {
-                        onEndAttendanceEarly(absentStudents)
-                        statusBanner = "${strings.absentStatus}: ${absentStudents.size}"
-                    },
+                    onClick = { showEndConfirm = true },
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error
                     )
                 ) {
-                    Icon(imageVector = Icons.Default.StopCircle, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = strings.endAttendanceButton)
+                    Text(
+                        text = strings.endAttendanceButton,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            // 4. Present & Absent Summary + WhatsApp Alert Action for Absent Students
+            // 4. خلاصہ اور طلبہ کی فہرست
             Text(
                 text = "${strings.presentStatus}: ${presentStudentIds.size}  |  ${strings.absentStatus}: ${absentStudents.size}",
                 style = MaterialTheme.typography.titleSmall,
@@ -321,17 +344,17 @@ fun AttendanceScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "QR: ${student.qrCode}",
+                                    text = student.name,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "WhatsApp: ${student.parentWhatsapp}",
+                                    text = student.fatherName,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -343,26 +366,32 @@ fun AttendanceScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             } else {
-                                TextButton(
-                                    onClick = {
-                                        val msg = WhatsAppNotifier.buildAbsentMessage(
-                                            language = language,
-                                            absentTemplate = strings.absentMessageTemplate,
-                                            qrCode = student.qrCode
-                                        )
-                                        WhatsAppNotifier.openWhatsAppChat(
-                                            context = context,
-                                            rawPhone = student.parentWhatsapp,
-                                            message = msg
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = strings.absentStatus,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val msg = WhatsAppNotifier.buildAbsentMessage(
+                                                language = language,
+                                                absentTemplate = strings.absentMessageTemplate,
+                                                studentName = student.name
+                                            )
+                                            WhatsAppNotifier.openWhatsAppChat(
+                                                context = context,
+                                                rawPhone = student.parentWhatsapp,
+                                                message = msg
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = strings.sendWhatsappButton,
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Send,
-                                        contentDescription = null
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(text = strings.absentStatus)
                                 }
                             }
                         }
@@ -372,14 +401,35 @@ fun AttendanceScreen(
         }
     }
 
-    // Manual Attendance Selection Dialog
+    // حاضری ختم کرنے کی تصدیق
+    if (showEndConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEndConfirm = false },
+            title = { Text(strings.confirmEndTitle) },
+            text = { Text("${strings.confirmEndBody} (${strings.absentStatus}: ${absentStudents.size})") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showEndConfirm = false
+                        onEndAttendanceEarly(absentStudents)
+                        statusBanner = "${strings.absentStatus}: ${absentStudents.size}"
+                    }
+                ) { Text(strings.yes) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndConfirm = false }) { Text(strings.no) }
+            }
+        )
+    }
+
+    // مینول حاضری ڈائیلاگ
     if (showManualDialog) {
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
             title = { Text(text = strings.manualAttendanceButton) },
             text = {
                 if (students.isEmpty()) {
-                    Text(text = strings.addStudent)
+                    Text(text = strings.noStudents)
                 } else {
                     LazyColumn(
                         modifier = Modifier.height(260.dp),
@@ -391,16 +441,16 @@ fun AttendanceScreen(
                                 onClick = {
                                     flashedStudent = student
                                     onMarkPresent(student, true)
-                                    statusBanner = "${student.qrCode} • ${strings.presentStatus}"
+                                    statusBanner = "${student.name} • ${strings.presentStatus}"
                                     showManualDialog = false
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = if (alreadyPresent) {
-                                        "${student.qrCode} (${strings.presentStatus})"
+                                        "${student.name} (${strings.presentStatus})"
                                     } else {
-                                        student.qrCode
+                                        student.name
                                     }
                                 )
                             }
@@ -410,7 +460,7 @@ fun AttendanceScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showManualDialog = false }) {
-                    Text("OK")
+                    Text(strings.ok)
                 }
             }
         )

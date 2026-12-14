@@ -1,11 +1,8 @@
 package com.nigran.attendance.ui
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,8 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +46,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nigran.attendance.camera.FrontCameraQrScanner
+import com.nigran.attendance.camera.IdCardCamera
+import com.nigran.attendance.data.StudentEntity
+
+private enum class ActiveCamera { NONE, QR, ID }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,20 +58,33 @@ fun AddStudentScreen(
     hasCameraPermission: Boolean,
     onRequestCameraPermission: () -> Unit,
     onBack: () -> Unit,
-    onSaveStudent: (qrCode: String, idCardUri: String, parentWhatsapp: String) -> Unit
+    existingStudents: List<StudentEntity>,
+    onSaveStudent: (
+        qrCode: String,
+        idCardUri: String,
+        name: String,
+        fatherName: String,
+        className: String,
+        idNumber: String,
+        parentWhatsapp: String
+    ) -> Unit
 ) {
     var qrCode by remember { mutableStateOf("") }
-    var idCardUri by remember { mutableStateOf<Uri?>(null) }
+    var idCardUri by remember { mutableStateOf<String?>(null) }
+    var name by remember { mutableStateOf("") }
+    var fatherName by remember { mutableStateOf("") }
+    var className by remember { mutableStateOf("") }
+    var idNumber by remember { mutableStateOf("") }
     var parentWhatsapp by remember { mutableStateOf("") }
-    var showQrCamera by remember { mutableStateOf(false) }
+    var activeCamera by remember { mutableStateOf(ActiveCamera.NONE) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            idCardUri = uri
-            errorMessage = null
+    fun openCamera(target: ActiveCamera) {
+        if (!hasCameraPermission) {
+            onRequestCameraPermission()
+        } else {
+            // ایک وقت میں صرف ایک کیمرہ
+            activeCamera = if (activeCamera == target) ActiveCamera.NONE else target
         }
     }
 
@@ -101,110 +116,232 @@ fun AddStudentScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // QR Code Input + Scan Button
-            OutlinedTextField(
-                value = qrCode,
-                onValueChange = {
-                    qrCode = it
-                    errorMessage = null
-                },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("QR Code") },
-                singleLine = true
-            )
-
-            OutlinedButton(
-                onClick = {
-                    if (!hasCameraPermission) {
-                        onRequestCameraPermission()
-                    } else {
-                        showQrCamera = !showQrCamera
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Default.QrCodeScanner,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (showQrCamera) "Close QR Camera" else strings.scanQrCodeButton
-                )
-            }
-
-            if (showQrCamera && hasCameraPermission) {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                ) {
-                    FrontCameraQrScanner(
-                        isScanningEnabled = true,
-                        onQrDetected = { scannedValue ->
-                            qrCode = scannedValue
-                            showQrCamera = false
-                            errorMessage = null
-                        }
-                    )
-                }
-            }
-
-            // Student ID Card Image Picker + Preview
-            OutlinedButton(
-                onClick = { imagePickerLauncher.launch("image/*") },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Badge,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = strings.scanStudentIdCardButton)
-            }
-
+            // ---------- 1. QR کوڈ ----------
             Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(170.dp),
+                modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                 )
             ) {
-                if (idCardUri != null) {
-                    AsyncImage(
-                        model = idCardUri,
-                        contentDescription = strings.scanStudentIdCardButton,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.qrSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+
+                    if (qrCode.isNotBlank()) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "${strings.qrScanned}: $qrCode",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { openCamera(ActiveCamera.QR) },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = strings.scanStudentIdCardButton,
-                            style = MaterialTheme.typography.bodyMedium
+                        Icon(
+                            imageVector = Icons.Default.QrCodeScanner,
+                            contentDescription = null
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (activeCamera == ActiveCamera.QR) {
+                                strings.closeCamera
+                            } else {
+                                strings.scanQrCodeButton
+                            }
+                        )
+                    }
+
+                    if (activeCamera == ActiveCamera.QR && hasCameraPermission) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(240.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        ) {
+                            FrontCameraQrScanner(
+                                isScanningEnabled = true,
+                                onQrDetected = { scannedValue ->
+                                    qrCode = scannedValue
+                                    activeCamera = ActiveCamera.NONE
+                                    errorMessage = null
+                                }
+                            )
+                        }
                     }
                 }
             }
 
-            // Parent / Guardian WhatsApp Number
-            OutlinedTextField(
-                value = parentWhatsapp,
-                onValueChange = {
-                    parentWhatsapp = it
-                    errorMessage = null
-                },
+            // ---------- 2. ID کارڈ ----------
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text(strings.parentWhatsappLabel) },
-                placeholder = { Text("923001234567") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                singleLine = true
-            )
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.idCardSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    if (activeCamera == ActiveCamera.ID && hasCameraPermission) {
+                        IdCardCamera(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(340.dp),
+                            captureLabel = strings.captureButton,
+                            onCaptured = { uri: Uri ->
+                                idCardUri = uri.toString()
+                                activeCamera = ActiveCamera.NONE
+                                errorMessage = null
+                            }
+                        )
+                        OutlinedButton(
+                            onClick = { activeCamera = ActiveCamera.NONE },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(strings.closeCamera)
+                        }
+                    } else {
+                        val savedCard = idCardUri
+                        if (savedCard != null) {
+                            AsyncImage(
+                                model = savedCard,
+                                contentDescription = strings.idCardSectionTitle,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { openCamera(ActiveCamera.ID) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Badge,
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (savedCard != null) {
+                                    strings.retakeButton
+                                } else {
+                                    strings.scanStudentIdCardButton
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ---------- 3. طالبعلم کی تفصیل ----------
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.detailsSectionTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            errorMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.studentNameLabel) },
+                        singleLine = true
+                    )
+
+                    OutlinedTextField(
+                        value = fatherName,
+                        onValueChange = {
+                            fatherName = it
+                            errorMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.fatherNameLabel) },
+                        singleLine = true
+                    )
+
+                    OutlinedTextField(
+                        value = className,
+                        onValueChange = {
+                            className = it
+                            errorMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.classLabel) },
+                        singleLine = true
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(CLASS_PRESETS) { preset ->
+                            FilterChip(
+                                selected = classKey(className) == preset,
+                                onClick = {
+                                    className = preset
+                                    errorMessage = null
+                                },
+                                label = { Text(preset) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = idNumber,
+                        onValueChange = {
+                            idNumber = it
+                            errorMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.idNumberLabel) },
+                        singleLine = true
+                    )
+
+                    OutlinedTextField(
+                        value = parentWhatsapp,
+                        onValueChange = {
+                            parentWhatsapp = it
+                            errorMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(strings.parentWhatsappLabel) },
+                        placeholder = { Text("03001234567") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true
+                    )
+                }
+            }
 
             if (errorMessage != null) {
                 Text(
@@ -214,27 +351,38 @@ fun AddStudentScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Save Student Button
+            // ---------- محفوظ کریں ----------
             Button(
                 onClick = {
                     val cleanQr = qrCode.trim()
+                    val cleanName = name.trim()
+                    val cleanFather = fatherName.trim()
+                    val cleanClass = className.trim()
+                    val cleanId = idNumber.trim()
                     val cleanPhone = parentWhatsapp.trim()
+                    val card = idCardUri
                     when {
-                        cleanQr.isEmpty() -> {
-                            errorMessage = "QR Code / qr code is required"
-                        }
-                        cleanPhone.filter { it.isDigit() }.length < 7 -> {
-                            errorMessage = strings.parentWhatsappLabel
-                        }
-                        else -> {
-                            onSaveStudent(
-                                cleanQr,
-                                idCardUri?.toString() ?: "",
-                                cleanPhone
-                            )
-                        }
+                        cleanQr.isEmpty() -> errorMessage = strings.qrRequired
+                        existingStudents.any { it.qrCode.equals(cleanQr, ignoreCase = true) } ->
+                            errorMessage = strings.qrDuplicate
+                        card == null -> errorMessage = strings.idCardRequired
+                        cleanName.isEmpty() -> errorMessage = strings.nameRequired
+                        cleanFather.isEmpty() -> errorMessage = strings.fatherRequired
+                        cleanClass.isEmpty() -> errorMessage = strings.classRequired
+                        cleanId.isEmpty() -> errorMessage = strings.idNumberRequired
+                        existingStudents.any { it.idNumber.equals(cleanId, ignoreCase = true) } ->
+                            errorMessage = strings.idNumberDuplicate
+                        cleanPhone.filter { it.isDigit() }.length < 10 ->
+                            errorMessage = strings.phoneInvalid
+                        else -> onSaveStudent(
+                            cleanQr,
+                            card,
+                            cleanName,
+                            cleanFather,
+                            cleanClass,
+                            cleanId,
+                            cleanPhone
+                        )
                     }
                 },
                 modifier = Modifier
@@ -252,15 +400,7 @@ fun AddStudentScreen(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "${strings.appName} • Room Local Storage",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

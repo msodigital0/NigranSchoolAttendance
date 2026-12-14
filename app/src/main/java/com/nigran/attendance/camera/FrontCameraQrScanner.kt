@@ -11,9 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -24,6 +23,8 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 @Composable
 fun FrontCameraQrScanner(
@@ -31,15 +32,30 @@ fun FrontCameraQrScanner(
     isScanningEnabled: Boolean = true,
     onQrDetected: (String) -> Unit
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val barcodeScanner = remember { BarcodeScanning.getClient() }
     val isProcessing = remember { AtomicBoolean(false) }
-    var lastEmittedCode by remember { mutableStateOf<String?>(null) }
+    val lastCode = remember { AtomicReference<String?>(null) }
+    val lastCodeTime = remember { AtomicLong(0L) }
+    val providerRef = remember { arrayOfNulls<ProcessCameraProvider>(1) }
+    val previewRef = remember { arrayOfNulls<Preview>(1) }
+    val analysisRef = remember { arrayOfNulls<ImageAnalysis>(1) }
+
+    val scanningEnabled by rememberUpdatedState(isScanningEnabled)
+    val onDetected by rememberUpdatedState(onQrDetected)
 
     DisposableEffect(Unit) {
         onDispose {
+            try {
+                val provider = providerRef[0]
+                val preview = previewRef[0]
+                val analysis = analysisRef[0]
+                if (provider != null && preview != null && analysis != null) {
+                    provider.unbind(preview, analysis)
+                }
+            } catch (_: Exception) {
+            }
             barcodeScanner.close()
             cameraExecutor.shutdown()
         }
@@ -48,14 +64,14 @@ fun FrontCameraQrScanner(
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
-            PreviewView(ctx).apply {
+            val previewView = PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
             }
-        },
-        update = { previewView ->
-            val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+
+            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
             cameraProviderFuture.addListener({
                 val cameraProvider = cameraProviderFuture.get()
+                providerRef[0] = cameraProvider
 
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
@@ -66,7 +82,7 @@ fun FrontCameraQrScanner(
                     .build()
                     .also { analysis ->
                         analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                            if (!isScanningEnabled || isProcessing.get()) {
+                            if (!scanningEnabled || isProcessing.get()) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
@@ -76,10 +92,13 @@ fun FrontCameraQrScanner(
                                 onStart = { isProcessing.set(true) },
                                 onFinish = { isProcessing.set(false) },
                                 onFound = { rawValue ->
-                                    if (rawValue != lastEmittedCode) {
-                                        lastEmittedCode = rawValue
-                                        ContextCompat.getMainExecutor(context).execute {
-                                            onQrDetected(rawValue)
+                                    val now = System.currentTimeMillis()
+                                    val isSame = rawValue == lastCode.get()
+                                    if (!isSame || now - lastCodeTime.get() > 3000L) {
+                                        lastCode.set(rawValue)
+                                        lastCodeTime.set(now)
+                                        ContextCompat.getMainExecutor(ctx).execute {
+                                            onDetected(rawValue)
                                         }
                                     }
                                 }
@@ -87,20 +106,23 @@ fun FrontCameraQrScanner(
                         }
                     }
 
-                val cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+                previewRef[0] = preview
+                analysisRef[0] = imageAnalysis
 
                 try {
                     cameraProvider.unbindAll()
                     cameraProvider.bindToLifecycle(
                         lifecycleOwner,
-                        cameraSelector,
+                        CameraSelector.DEFAULT_FRONT_CAMERA,
                         preview,
                         imageAnalysis
                     )
                 } catch (_: Exception) {
-                    // Ignore binding errors if lifecycle is stopping
+                    // لائف سائیکل ختم ہو رہا ہو تو بائنڈنگ ایرر نظر انداز
                 }
-            }, ContextCompat.getMainExecutor(context))
+            }, ContextCompat.getMainExecutor(ctx))
+
+            previewView
         }
     )
 }

@@ -7,6 +7,7 @@ import java.util.Locale
 
 class VoiceAnnouncer(context: Context) {
 
+    @Volatile
     private var isReady: Boolean = false
     private val tts: TextToSpeech
 
@@ -29,6 +30,7 @@ class VoiceAnnouncer(context: Context) {
                     tts.language = urduLocale
                     tts.speak(wordToSpeak, TextToSpeech.QUEUE_FLUSH, null, "nigran_present_ur")
                 } else {
+                    // اردو آواز فون میں نہ ہو تو انگریزی "Present"
                     tts.language = Locale.ENGLISH
                     tts.speak("Present", TextToSpeech.QUEUE_FLUSH, null, "nigran_present_fallback")
                 }
