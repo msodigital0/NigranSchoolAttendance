@@ -58,7 +58,18 @@ data class LocalizedStrings(
     val yes: String,
     val no: String,
     val ok: String,
-    val sendWhatsappButton: String
+    val sendWhatsappButton: String,
+    // ہوم اسکرین
+    val attendanceTile: String,
+    val examsTile: String,
+    val resultsTile: String,
+    val reportsTile: String,
+    val settingsTile: String,
+    val navHome: String,
+    val navNotifications: String,
+    val navProfile: String,
+    val comingSoon: String,
+    val languageTitle: String
 )
 
 fun stringsFor(language: AppLanguage): LocalizedStrings {
@@ -113,7 +124,17 @@ fun stringsFor(language: AppLanguage): LocalizedStrings {
             yes = "جی ہاں",
             no = "نہیں",
             ok = "ٹھیک ہے",
-            sendWhatsappButton = "واٹس ایپ پر اطلاع بھیجیں"
+            sendWhatsappButton = "واٹس ایپ پر اطلاع بھیجیں",
+            attendanceTile = "حاضری",
+            examsTile = "امتحانات",
+            resultsTile = "نتائج",
+            reportsTile = "رپورٹس",
+            settingsTile = "سیٹنگز",
+            navHome = "ہوم",
+            navNotifications = "اطلاعات",
+            navProfile = "پروفائل",
+            comingSoon = "یہ فیچر جلد آ رہا ہے",
+            languageTitle = "زبان"
         )
 
         AppLanguage.ENGLISH -> LocalizedStrings(
@@ -166,7 +187,17 @@ fun stringsFor(language: AppLanguage): LocalizedStrings {
             yes = "Yes",
             no = "No",
             ok = "OK",
-            sendWhatsappButton = "Send WhatsApp alert"
+            sendWhatsappButton = "Send WhatsApp alert",
+            attendanceTile = "Attendance",
+            examsTile = "Exams",
+            resultsTile = "Results",
+            reportsTile = "Reports",
+            settingsTile = "Settings",
+            navHome = "Home",
+            navNotifications = "Notifications",
+            navProfile = "Profile",
+            comingSoon = "This feature is coming soon",
+            languageTitle = "Language"
         )
     }
 }

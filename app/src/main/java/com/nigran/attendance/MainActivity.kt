@@ -57,6 +57,9 @@ import com.nigran.attendance.ui.AddStudentScreen
 import com.nigran.attendance.ui.AppLanguage
 import com.nigran.attendance.ui.AttendanceScreen
 import com.nigran.attendance.ui.ClassListScreen
+import com.nigran.attendance.ui.HomeScreen
+import com.nigran.attendance.ui.SchoolConfig
+import com.nigran.attendance.ui.SettingsScreen
 import com.nigran.attendance.ui.groupStudentsByClass
 import com.nigran.attendance.ui.stringsFor
 import com.nigran.attendance.voice.VoiceAnnouncer
@@ -72,6 +75,7 @@ import java.util.Locale
 private enum class NigranRoute {
     HOME,
     ADD_STUDENT,
+    SETTINGS,
     CLASS_LIST,
     CLASS_ATTENDANCE
 }
@@ -189,20 +193,27 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
             when (currentRoute) {
                 NigranRoute.HOME -> {
                     HomeScreen(
-                        language = language,
-                        onSelectLanguage = { language = it },
                         strings = strings,
+                        schoolName = SchoolConfig.SCHOOL_NAME,
                         studentCount = students.size,
                         presentCount = presentTodayIds.size,
-                        onStartAttendance = {
+                        onOpenAttendance = {
                             if (!hasCameraPermission) {
                                 requestCameraPermission()
                             }
                             currentRoute = NigranRoute.CLASS_LIST
                         },
-                        onOpenAddStudent = {
-                            currentRoute = NigranRoute.ADD_STUDENT
-                        }
+                        onOpenStudents = { currentRoute = NigranRoute.ADD_STUDENT },
+                        onOpenSettings = { currentRoute = NigranRoute.SETTINGS }
+                    )
+                }
+
+                NigranRoute.SETTINGS -> {
+                    SettingsScreen(
+                        strings = strings,
+                        language = language,
+                        onSelectLanguage = { language = it },
+                        onBack = { currentRoute = NigranRoute.HOME }
                     )
                 }
 
@@ -350,127 +361,6 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    language: AppLanguage,
-    onSelectLanguage: (AppLanguage) -> Unit,
-    strings: com.nigran.attendance.ui.LocalizedStrings,
-    studentCount: Int,
-    presentCount: Int,
-    onStartAttendance: () -> Unit,
-    onOpenAddStudent: () -> Unit
-) {
-    Scaffold { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = strings.appName,
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold
-            )
-
-            // زبان: اردو / English
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppLanguage.entries.forEach { lang ->
-                    FilterChip(
-                        selected = language == lang,
-                        onClick = { onSelectLanguage(lang) },
-                        label = { Text(lang.label) }
-                    )
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = studentCount.toString(),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = strings.totalStudents,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = presentCount.toString(),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = strings.presentStatus,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // طالبعلم کا اندراج
-            Button(
-                onClick = onOpenAddStudent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PersonAdd,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = strings.addStudent,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            // حاضری شروع کریں
-            OutlinedButton(
-                onClick = onStartAttendance,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.CameraAlt,
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = strings.startAttendance,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
     }
