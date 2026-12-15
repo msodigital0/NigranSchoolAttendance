@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:icon="@drawable/ic_nigran_logo"
+        android:roundIcon="@drawable/ic_nigran_logo"
         android:allowBackup="true"
         android:label="Nigran"
         android:supportsRtl="true"
