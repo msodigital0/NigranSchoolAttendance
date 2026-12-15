@@ -131,7 +131,14 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
     val dao = remember { db.nigranDao() }
     val scope = rememberCoroutineScope()
 
-    var language by remember { mutableStateOf(AppLanguage.URDU) }
+    val langPrefs = remember { context.getSharedPreferences("nigran_prefs", android.content.Context.MODE_PRIVATE) }
+    var language by remember {
+        mutableStateOf(
+            runCatching {
+                AppLanguage.valueOf(langPrefs.getString("app_language", AppLanguage.URDU.name) ?: AppLanguage.URDU.name)
+            }.getOrDefault(AppLanguage.URDU)
+        )
+    }
     var currentRoute by remember { mutableStateOf(NigranRoute.HOME) }
     var selectedClassKey by remember { mutableStateOf<String?>(null) }
     var hasCameraPermission by remember {
@@ -212,7 +219,7 @@ private fun NigranAppRoot(voiceAnnouncer: VoiceAnnouncer) {
                     SettingsScreen(
                         strings = strings,
                         language = language,
-                        onSelectLanguage = { language = it },
+                        onSelectLanguage = { language = it; langPrefs.edit().putString("app_language", it.name).apply() },
                         onBack = { currentRoute = NigranRoute.HOME }
                     )
                 }
