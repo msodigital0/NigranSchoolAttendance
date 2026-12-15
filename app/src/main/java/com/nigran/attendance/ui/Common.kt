@@ -199,7 +199,7 @@ fun Dd(
     options: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
-    display: (String) -> String = { it },
+    display: @Composable (String) -> String = { it },
     modifier: Modifier = Modifier.fillMaxWidth()
 ) {
     var open by remember { mutableStateOf(false) }
@@ -227,7 +227,7 @@ fun Dd(
 }
 
 @Composable
-fun DateField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
+fun DateField(label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit) {
     val ctx = LocalContext.current
     OutlinedButton(
         onClick = {
@@ -249,7 +249,7 @@ fun DateField(label: String, value: String, onChange: (String) -> Unit, modifier
 }
 
 @Composable
-fun TimeField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
+fun TimeField(label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit) {
     val ctx = LocalContext.current
     OutlinedButton(
         onClick = {

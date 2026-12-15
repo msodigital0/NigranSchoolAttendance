@@ -60,6 +60,9 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
+    // ListenableFuture (CameraX) — Firebase کے ساتھ لائبریری کا ٹکراؤ ختم کرتا ہے
+    implementation("com.google.guava:guava:33.3.1-android")
+
     // Background notifications check
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
