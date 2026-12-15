@@ -13,12 +13,22 @@ android {
         applicationId = "com.nigran.attendance"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
+        versionCode = (System.getenv("RELEASE_VERSION_CODE")?.toIntOrNull() ?: 2)
         versionName = "1.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("KEYSTORE_FILE") ?: "release.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
