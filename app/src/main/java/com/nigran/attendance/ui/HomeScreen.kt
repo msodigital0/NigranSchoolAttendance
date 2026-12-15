@@ -8,15 +8,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Home
@@ -24,20 +27,25 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.SupervisorAccount
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,180 +58,154 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nigran.attendance.R
+import com.nigran.attendance.data.Repo
+import com.nigran.attendance.data.isHoliday
+import com.nigran.attendance.data.isWeeklyOff
+import com.nigran.attendance.data.todayKey
 
-private val ColorAttendance = Color(0xFF2979FF)
-private val ColorExams = Color(0xFF22A559)
-private val ColorResults = Color(0xFFFB8C00)
-private val ColorReports = Color(0xFF7C4DFF)
-private val ColorStudents = Color(0xFF26A8C4)
-private val ColorSettings = Color(0xFF1A3A8F)
+private data class TileDef(val label: String, val icon: ImageVector, val color: Color, val route: Route)
+
+/** نیچے کی پٹی: 0 = ہوم، 1 = اطلاعات، 2 = پروفائل */
+@Composable
+fun BottomBar(selected: Int) {
+    val nav = LocalNav.current
+    val me = LocalMe.current
+    val unread = LocalNotifs.current.count { me.uid !in it.readBy && it.by != me.uid }
+    NavigationBar {
+        NavigationBarItem(
+            selected = selected == 0,
+            onClick = { nav.tab(Route.Home) },
+            icon = { Icon(Icons.Default.Home, contentDescription = null) },
+            label = { Text(tr("ہوم", "Home")) }
+        )
+        NavigationBarItem(
+            selected = selected == 1,
+            onClick = { nav.tab(Route.Notifications) },
+            icon = {
+                BadgedBox(badge = { if (unread > 0) Badge { Text("$unread") } }) {
+                    Icon(Icons.Default.Notifications, contentDescription = null)
+                }
+            },
+            label = { Text(tr("اطلاعات", "Notifications")) }
+        )
+        NavigationBarItem(
+            selected = selected == 2,
+            onClick = { nav.tab(Route.Profile) },
+            icon = { Icon(Icons.Default.Person, contentDescription = null) },
+            label = { Text(tr("پروفائل", "Profile")) }
+        )
+    }
+}
 
 @Composable
-fun HomeScreen(
-    strings: LocalizedStrings,
-    schoolName: String,
-    studentCount: Int,
-    presentCount: Int,
-    onOpenAttendance: () -> Unit,
-    onOpenStudents: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    var showComingSoon by remember { mutableStateOf(false) }
-    val comingSoon = { showComingSoon = true }
+fun HomeScreen() {
+    val nav = LocalNav.current
+    val me = LocalMe.current
+    val school = LocalSchool.current
+    val students by remember { Repo.students() }.collectAsState(initial = emptyList())
+    val today by remember { Repo.attendanceOn(todayKey()) }.collectAsState(initial = emptyList())
+    val holidays by remember { Repo.holidays() }.collectAsState(initial = emptyList())
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = true,
-                    onClick = {},
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text(strings.navHome) }
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = comingSoon,
-                    icon = { Icon(Icons.Default.Notifications, contentDescription = null) },
-                    label = { Text(strings.navNotifications) }
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = comingSoon,
-                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
-                    label = { Text(strings.navProfile) }
-                )
-            }
-        }
-    ) { padding ->
+    val myStudents = students.filter { it.status == "active" }.visibleTo(me)
+    val ids = myStudents.map { it.id }.toSet()
+    val presentToday = today.count { it.studentId in ids && (it.status == "P" || it.status == "L") }
+
+    val admin = me.role == "admin"
+    val tiles = buildList {
+        add(TileDef(tr("حاضری", "Attendance"), Icons.Default.EventAvailable, ColBlue, Route.AttClasses))
+        add(TileDef(tr("طلبہ", "Students"), Icons.Default.People, ColTeal, Route.Students))
+        add(TileDef(tr("امتحانات", "Exams"), Icons.Default.Quiz, ColGreen, Route.Exams(false)))
+        add(TileDef(tr("نتائج", "Results"), Icons.Default.BarChart, ColOrange, Route.Exams(true)))
+        add(TileDef(tr("رپورٹس", "Reports"), Icons.Default.Description, ColPurple, Route.Reports))
+        if (admin) add(TileDef(tr("فیس", "Fees"), Icons.Default.AccountBalanceWallet, ColGreen, Route.Fees))
+        add(TileDef(tr("شکایت سیل", "Complaints"), Icons.Default.ReportProblem, ColRed, Route.Complaints))
+        add(TileDef(tr("نوٹس", "Notices"), Icons.Default.Campaign, ColOrange, Route.Notices))
+        add(TileDef(tr("کیلنڈر", "Calendar"), Icons.Default.Today, ColNavy, Route.Calendar))
+        if (admin) add(TileDef(tr("عملہ", "Staff"), Icons.Default.SupervisorAccount, ColTeal, Route.Staff))
+        add(TileDef(tr("عملے کی حاضری", "Staff attendance"), Icons.Default.HowToReg, ColPurple, Route.StaffAtt))
+        add(TileDef(tr("سیٹنگز", "Settings"), Icons.Default.Settings, ColNavy, Route.Settings))
+    }
+
+    val todayHoliday = isHoliday(todayKey(), holidays)
+    val off = isWeeklyOff(todayKey(), school)
+
+    Scaffold(bottomBar = { BottomBar(0) }) { pad ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(pad)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
             Image(
                 painter = painterResource(id = R.drawable.nigran_logo),
                 contentDescription = "Nigran",
-                modifier = Modifier.height(120.dp),
+                modifier = Modifier.height(110.dp),
                 contentScale = ContentScale.Fit
             )
-
             Text(
-                text = schoolName,
-                style = MaterialTheme.typography.titleMedium,
+                text = school.name.ifBlank { "Nigran" },
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "${strings.totalStudents}: $studentCount  •  ${strings.presentStatus}: $presentCount",
+                text = "${me.name} • " + if (admin) tr("ایڈمن", "Admin") else tr("استاد", "Teacher"),
                 style = MaterialTheme.typography.bodySmall
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                )
             ) {
-                TileRow(
-                    modifier = Modifier.weight(1f),
-                    leftLabel = strings.attendanceTile,
-                    leftIcon = Icons.Default.EventAvailable,
-                    leftColor = ColorAttendance,
-                    onLeft = onOpenAttendance,
-                    rightLabel = strings.examsTile,
-                    rightIcon = Icons.Default.Quiz,
-                    rightColor = ColorExams,
-                    onRight = comingSoon
-                )
-                TileRow(
-                    modifier = Modifier.weight(1f),
-                    leftLabel = strings.resultsTile,
-                    leftIcon = Icons.Default.BarChart,
-                    leftColor = ColorResults,
-                    onLeft = comingSoon,
-                    rightLabel = strings.reportsTile,
-                    rightIcon = Icons.Default.Description,
-                    rightColor = ColorReports,
-                    onRight = comingSoon
-                )
-                TileRow(
-                    modifier = Modifier.weight(1f),
-                    leftLabel = strings.addStudent,
-                    leftIcon = Icons.Default.People,
-                    leftColor = ColorStudents,
-                    onLeft = onOpenStudents,
-                    rightLabel = strings.settingsTile,
-                    rightIcon = Icons.Default.Settings,
-                    rightColor = ColorSettings,
-                    onRight = onOpenSettings
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceAround
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${myStudents.size}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(tr("کل طلبہ", "Total students"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("$presentToday", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(tr("آج حاضر", "Present today"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (todayHoliday != null || off) {
+                Pill(
+                    text = if (todayHoliday != null) tr("آج چھٹی: ", "Holiday today: ") + todayHoliday.title
+                    else tr("آج ہفتہ وار چھٹی ہے", "Weekly off today"),
+                    color = ColOrange
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            tiles.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    pair.forEach { t ->
+                        HomeTile(
+                            modifier = Modifier.weight(1f).height(112.dp),
+                            label = t.label,
+                            icon = t.icon,
+                            color = t.color,
+                            onClick = { nav.push(t.route) }
+                        )
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
-
-    if (showComingSoon) {
-        AlertDialog(
-            onDismissRequest = { showComingSoon = false },
-            text = { Text(strings.comingSoon) },
-            confirmButton = {
-                TextButton(onClick = { showComingSoon = false }) { Text(strings.ok) }
-            }
-        )
-    }
 }
 
 @Composable
-private fun TileRow(
-    modifier: Modifier,
-    leftLabel: String,
-    leftIcon: ImageVector,
-    leftColor: Color,
-    onLeft: () -> Unit,
-    rightLabel: String,
-    rightIcon: ImageVector,
-    rightColor: Color,
-    onRight: () -> Unit
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        HomeTile(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            label = leftLabel,
-            icon = leftIcon,
-            color = leftColor,
-            onClick = onLeft
-        )
-        HomeTile(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            label = rightLabel,
-            icon = rightIcon,
-            color = rightColor,
-            onClick = onRight
-        )
-    }
-}
-
-@Composable
-private fun HomeTile(
-    modifier: Modifier,
-    label: String,
-    icon: ImageVector,
-    color: Color,
-    onClick: () -> Unit
-) {
+private fun HomeTile(modifier: Modifier, label: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
@@ -232,17 +214,9 @@ private fun HomeTile(
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(44.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(38.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = label,
                 color = Color.White,

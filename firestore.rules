@@ -1,0 +1,51 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function inSchool(sid) { return signedIn() && profile().schoolId == sid && profile().active == true; }
+    function isAdmin(sid) { return inSchool(sid) && profile().role == 'admin'; }
+
+    // صارف کی پروفائل
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin(resource.data.schoolId));
+      // نیا اسکول رجسٹر کرنے والا خود ایڈمن بن سکتا ہے (اگر وہ اسکول ابھی موجود نہیں)
+      allow create: if signedIn() && (
+        (request.auth.uid == uid && request.resource.data.role == 'admin'
+          && !exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)))
+        || isAdmin(request.resource.data.schoolId)
+      );
+      allow update, delete: if isAdmin(resource.data.schoolId);
+    }
+
+    match /schools/{sid} {
+      allow read: if inSchool(sid);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin(sid);
+
+      // اسکول کا ہر رکن پڑھ اور لکھ سکتا ہے
+      match /students/{doc}        { allow read, write: if inSchool(sid); }
+      match /attendance/{doc}      { allow read, write: if inSchool(sid); }
+      match /closures/{doc}        { allow read, write: if inSchool(sid); }
+      match /staffAttendance/{doc} { allow read, write: if inSchool(sid); }
+      match /exams/{doc}           { allow read, write: if inSchool(sid); }
+      match /marks/{doc}           { allow read, write: if inSchool(sid); }
+      match /notifications/{doc}   { allow read, write: if inSchool(sid); }
+
+      // صرف ایڈمن لکھ سکتا ہے
+      match /holidays/{doc}      { allow read: if inSchool(sid); allow write: if isAdmin(sid); }
+      match /notices/{doc}       { allow read: if inSchool(sid); allow write: if isAdmin(sid); }
+      match /feeStructures/{doc} { allow read: if isAdmin(sid);  allow write: if isAdmin(sid); }
+      match /vouchers/{doc}      { allow read: if isAdmin(sid);  allow write: if isAdmin(sid); }
+      match /audit/{doc}         { allow read: if isAdmin(sid);  allow create: if inSchool(sid); }
+
+      // شکایات: استاد صرف اپنی دیکھے، ایڈمن سب
+      match /complaints/{doc} {
+        allow read: if isAdmin(sid) || (inSchool(sid) && resource.data.createdBy == request.auth.uid);
+        allow create: if inSchool(sid) && request.resource.data.createdBy == request.auth.uid;
+        allow update, delete: if isAdmin(sid);
+      }
+    }
+  }
+}

@@ -1,8 +1,9 @@
 package com.nigran.attendance.ui
 
-import com.nigran.attendance.data.StudentEntity
+import androidx.compose.runtime.Composable
+import com.nigran.attendance.data.Student
+import com.nigran.attendance.data.UserProfile
 
-/** کلاس چننے کے لیے فوری بٹن (کوئی اور کلاس ہاتھ سے لکھی جا سکتی ہے) */
 val CLASS_PRESETS = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10")
 
 private val EARLY_CLASSES = listOf(
@@ -15,10 +16,9 @@ private val EARLY_CLASSES = listOf(
 data class ClassGroup(
     val key: String,
     val displayName: String,
-    val students: List<StudentEntity>
+    val students: List<Student>
 )
 
-/** اردو/عربی ہندسوں کو انگریزی ہندسوں میں بدلتا ہے (۷ -> 7) */
 fun normalizeDigits(text: String): String {
     val sb = StringBuilder()
     for (ch in text) {
@@ -31,8 +31,7 @@ fun normalizeDigits(text: String): String {
     return sb.toString()
 }
 
-fun classKey(className: String): String =
-    normalizeDigits(className.trim()).lowercase()
+fun classKey(className: String): String = normalizeDigits(className.trim()).lowercase()
 
 private data class ClassRank(val group: Int, val number: Int, val text: String)
 
@@ -53,26 +52,28 @@ fun compareClassNames(a: String, b: String): Int {
     return ra.text.compareTo(rb.text)
 }
 
-/** طلبہ کو کلاس کے حساب سے گروپ کرتا ہے: 2 پھر 10، اور ہر کلاس میں نام کی ترتیب */
-fun groupStudentsByClass(students: List<StudentEntity>): List<ClassGroup> {
-    return students
+fun groupStudentsByClass(students: List<Student>): List<ClassGroup> =
+    students
         .groupBy { classKey(it.className) }
         .map { (key, list) ->
-            ClassGroup(
-                key = key,
-                displayName = list.first().className.trim(),
-                students = list.sortedBy { it.name.lowercase() }
-            )
+            ClassGroup(key, list.first().className.trim(), list.sortedBy { it.name.lowercase() })
         }
         .sortedWith(Comparator { a, b -> compareClassNames(a.displayName, b.displayName) })
+
+/** کلاس کے نام ترتیب سے (بغیر تکرار) */
+fun distinctClasses(students: List<Student>): List<String> =
+    groupStudentsByClass(students).map { it.displayName }
+
+fun UserProfile.allowedClassKeys(): Set<String>? =
+    if (role == "teacher" && classes.isNotEmpty()) classes.map { classKey(it) }.toSet() else null
+
+fun List<Student>.visibleTo(me: UserProfile): List<Student> {
+    val keys = me.allowedClassKeys() ?: return this
+    return filter { classKey(it.className) in keys }
 }
 
-/** صرف عدد ہو تو "کلاس 7"، ورنہ جو لکھا گیا وہی */
-fun displayClassName(className: String, classWord: String): String {
-    val normalized = normalizeDigits(className.trim())
-    return if (normalized.isNotEmpty() && normalized.all { it.isDigit() }) {
-        "$classWord ${className.trim()}"
-    } else {
-        className.trim()
-    }
+@Composable
+fun classLabel(cls: String): String {
+    val n = normalizeDigits(cls.trim())
+    return if (n.isNotEmpty() && n.all { it.isDigit() }) tr("کلاس ${cls.trim()}", "Class ${cls.trim()}") else cls.trim()
 }
