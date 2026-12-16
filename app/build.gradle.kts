@@ -7,7 +7,7 @@ plugins {
 
 import java.io.File
 
-val releaseKeystoreFile = File(System.getenv("KEYSTORE_FILE")?.let { "$it" } ?: "app/release.jks")
+val releaseKeystoreFile = rootProject.file(System.getenv("KEYSTORE_FILE") ?: "app/release.jks")
 val hasReleaseSigning = releaseKeystoreFile.exists() &&
     !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
     !System.getenv("KEY_ALIAS").isNullOrBlank() &&
