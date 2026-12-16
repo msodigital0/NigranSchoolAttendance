@@ -99,3 +99,4 @@ dependencies {
     // Coil
     implementation("io.coil-kt:coil-compose:2.7.0")
 }
+}
