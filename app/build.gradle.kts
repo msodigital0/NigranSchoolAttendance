@@ -5,6 +5,15 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+import java.io.File
+
+val releaseKeystoreFile = File(System.getenv("KEYSTORE_FILE")?.let { "app/$it" } ?: "app/release.jks")
+val hasReleaseSigning = releaseKeystoreFile.exists() &&
+    !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+    !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+    !System.getenv("KEY_PASSWORD").isNullOrBlank()
+val computedVersionCode = System.getenv("RELEASE_VERSION_CODE")?.toIntOrNull() ?: 2
+
 android {
     namespace = "com.nigran.attendance"
     compileSdk = 35
@@ -13,13 +22,27 @@ android {
         applicationId = "com.nigran.attendance"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
+        versionCode = computedVersionCode
         versionName = "2.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
