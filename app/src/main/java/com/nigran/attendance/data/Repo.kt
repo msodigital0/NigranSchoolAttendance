@@ -190,7 +190,7 @@ object Repo {
     private fun errText(e: Exception): String {
         val msg = e.localizedMessage ?: ""
         return if (msg.contains("PERMISSION_DENIED", true)) {
-            m("اجازت نہیں ملی: لائسنس فعال نہیں یا کوڈ غلط ہے۔", "Permission denied: license inactive or wrong code.") + "\n[" + e.javaClass.simpleName + ": " + (e.message ?: "") + "]"
+            m("اجازت نہیں ملی: لائسنس فعال نہیں یا کوڈ غلط ہے۔", "Permission denied: license inactive or wrong code.")
         } else if (msg.contains("UNAVAILABLE", true) || msg.contains("network", true) || msg.contains("offline", true)) {
             m("انٹرنیٹ نہیں ہے۔ پہلی بار لاگ ان کے لیے انٹرنیٹ ضروری ہے۔", "No internet. Internet is required for the first login.")
         } else msg.ifBlank { "Error" }
