@@ -49,8 +49,7 @@ service cloud.firestore {
       allow get: if signedIn();
       allow list: if false;
       allow create: if signedIn()
-        && request.resource.data.schoolId is string
-        && request.resource.data.schoolName is string;
+        && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.code == code;
       allow update, delete: if false;
     }
 
