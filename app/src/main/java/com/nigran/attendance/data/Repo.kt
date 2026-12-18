@@ -334,58 +334,69 @@ object Repo {
         }
     }
 
-    /** ایڈمن لاگ ان: لائسنس کی سے (ہر مرحلہ الگ تاکہ ناکامی کی جگہ معلوم ہو) */
+    /** ایڈمن لاگ ان: ہر Firebase مرحلے کی اصل ناکامی واضح کرتا ہے۔ */
     suspend fun adminLogin(ctx: Context, keyRaw: String): String? {
         appCtx = ctx.applicationContext
         val key = keyRaw.trim().uppercase()
         if (key.isEmpty()) return m("لائسنس کی درج کریں", "Enter the license key")
+
         var step = "auth"
         return try {
             val uid = ensureAnon()
-            step = "read"
+
+            step = "read-license"
             val ref = db.collection("licenses").document(key)
             val snap = ref.get(Source.SERVER).await()
             if (!snap.exists()) return m("لائسنس کی درست نہیں ہے۔", "Invalid license key.")
-            val lic = snap.toObject(License::class.java) ?: return m("لائسنس کی درست نہیں ہے۔", "Invalid license key.")
+            val lic = snap.toObject(License::class.java)
+                ?: return m("لائسنس کی درست نہیں ہے۔", "Invalid license key.")
+
             if (lic.status == "blocked") return lockMessage("blocked")
             if (lic.status != "active") return lockMessage("expired")
-            if (lic.type != "permanent" && (lic.expiresAt?.time ?: 0L) <= System.currentTimeMillis()) return lockMessage("expired")
+            if (lic.type != "permanent" && (lic.expiresAt?.time ?: 0L) <= System.currentTimeMillis()) {
+                return lockMessage("expired")
+            }
+
             val dev = Prefs.deviceId(ctx)
             if (lic.deviceId.isNotEmpty() && lic.deviceId != dev) return lockMessage("device")
 
             var sid = lic.schoolId
-            val needSchool = sid.isEmpty()
-            if (lic.deviceId.isEmpty() || needSchool) {
-                val upd = hashMapOf<String, Any>("deviceId" to dev, "activatedAt" to System.currentTimeMillis())
-                if (needSchool) {
+            val createSchool = sid.isEmpty()
+            if (lic.deviceId.isEmpty() || createSchool) {
+                val upd = hashMapOf<String, Any>(
+                    "deviceId" to dev,
+                    "activatedAt" to System.currentTimeMillis()
+                )
+                if (createSchool) {
                     sid = db.collection("schools").document().id
                     upd["schoolId"] = sid
                 }
-                step = "license"
+                step = "update-license"
                 ref.update(upd).await()
             }
 
-            val devRef = db.collection("schools").document(sid).collection("devices").document(uid)
-            val devDoc = DeviceDoc("admin", dev, key, "", System.currentTimeMillis())
-            step = "device"
-            val deviceOk = try {
-                devRef.set(devDoc).await()
-                true
-            } catch (e: Exception) {
-                false
-            }
-            if (!deviceOk) {
-                // اسکول ابھی بنا ہی نہیں (پہلی بار ایکٹیویشن): اسکول، کوڈ، پھر ڈیوائس
+            // صرف اسی وقت اسکول بنائیں جب لائسنس میں schoolId پہلی بار خالی تھا۔
+            // پہلے device write آزمانا غلط تھا: موجودہ اسکول میں device write ناکام ہو
+            // تو پرانا کوڈ موجودہ school کو دوبارہ create کرنے لگتا تھا، جس سے اصل
+            // device permission error چھپ کر [school] error بن جاتا تھا۔
+            if (createSchool) {
                 val code = Crypto.schoolCode()
-                step = "school"
+                step = "create-school"
                 db.collection("schools").document(sid)
-                    .set(School(id = sid, name = lic.schoolName, ownerUid = uid, licenseKey = key, code = code)).await()
-                step = "code"
+                    .set(School(id = sid, name = lic.schoolName, ownerUid = uid, licenseKey = key, code = code))
+                    .await()
+
+                step = "create-school-code"
                 db.collection("schoolCodes").document(code)
-                    .set(mapOf("schoolId" to sid, "schoolName" to lic.schoolName)).await()
-                step = "device"
-                devRef.set(devDoc).await()
+                    .set(mapOf("schoolId" to sid, "schoolName" to lic.schoolName))
+                    .await()
             }
+
+            val devRef = db.collection("schools").document(sid)
+                .collection("devices").document(uid)
+            val devDoc = DeviceDoc("admin", dev, key, "", System.currentTimeMillis())
+            step = "register-device"
+            devRef.set(devDoc).await()
 
             Prefs.saveAdminSession(ctx, sid, key)
             me.value = UserProfile("admin", sid, "admin", trL(Prefs.lang(ctx), "ایڈمن", "Admin"), "", "", emptyList(), true)
@@ -393,7 +404,9 @@ object Repo {
             startSession(ctx, "admin")
             null
         } catch (e: Exception) {
-            errText(e) + " [" + step + "]"
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            // اصل Firebase پیغام برقرار رکھیں تاکہ permission failure کو غلط لائسنس نہ سمجھا جائے۔
+            "${m("خرابی", "Error")}: $detail [$step]"
         }
     }
 

@@ -26,7 +26,9 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/schools/$(sid))
           && get(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.schoolId == sid
           && get(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.deviceId == request.resource.data.deviceId
-          && get(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.status == 'active')
+          && get(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.status == 'active'
+          && (get(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.type == 'permanent'
+              || get(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.expiresAt > request.time))
         || (request.resource.data.role == 'teacher'
           && get(/databases/$(database)/documents/schoolCodes/$(request.resource.data.schoolCode)).data.schoolId == sid
           && licOk(sid));

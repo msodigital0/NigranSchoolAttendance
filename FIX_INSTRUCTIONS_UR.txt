@@ -1,0 +1,16 @@
+نگران — Permission Fix bundle
+
+اس ZIP میں مکمل nigran_v3 source bundle شامل ہے، اور درج ذیل دو فائلیں درست شدہ fix1 ورژن سے replace کی گئی ہیں:
+1) app/src/main/java/com/nigran/attendance/data/Repo.kt
+2) firestore.rules
+
+اہم تبدیلیاں:
+- Admin activation اب موجودہ school کو دوبارہ create کرنے کی کوشش نہیں کرتا۔
+- پہلی activation پر ترتیب: license update → school create → school code create → device register۔
+- Firebase کی اصل exception اور ناکام مرحلہ پیغام میں دکھایا جائے گا، مثلاً [register-device]۔
+- Admin device rule license کے schoolId، deviceId، active status اور expiry کو بھی چیک کرتا ہے۔
+
+اپنے GitHub repository میں ZIP کے اندر موجود فائلیں اسی paths پر replace کریں۔ پھر firestore.rules کو Firebase Console میں بھی Publish کریں۔
+صرف APK build کامیاب ہونا Firebase Rules publish ہونے کا ثبوت نہیں ہے۔
+
+نوٹ: اس ماحول میں Android Gradle build / Firebase project پر live test نہیں کیا گیا؛ اس لیے اسے source correction سمجھیں، live verification نہیں۔
