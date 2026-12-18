@@ -3,48 +3,100 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
-    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    function inSchool(sid) { return signedIn() && profile().schoolId == sid && profile().active == true; }
-    function isAdmin(sid) { return inSchool(sid) && profile().role == 'admin'; }
 
-    // صارف کی پروفائل
-    match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin(resource.data.schoolId));
-      // نیا اسکول رجسٹر کرنے والا خود ایڈمن بن سکتا ہے (اگر وہ اسکول ابھی موجود نہیں)
-      allow create: if signedIn() && (
-        (request.auth.uid == uid && request.resource.data.role == 'admin'
-          && !exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)))
-        || isAdmin(request.resource.data.schoolId)
-      );
-      allow update, delete: if isAdmin(resource.data.schoolId);
+    function devPath(sid) {
+      return /databases/$(database)/documents/schools/$(sid)/devices/$(request.auth.uid);
+    }
+    function isDevice(sid) { return signedIn() && exists(devPath(sid)); }
+    function isAdminDev(sid) { return isDevice(sid) && get(devPath(sid)).data.role == 'admin'; }
+
+    function licOf(sid) {
+      return get(/databases/$(database)/documents/licenses/$(get(/databases/$(database)/documents/schools/$(sid)).data.licenseKey)).data;
+    }
+    function licOk(sid) {
+      return licOf(sid).status == 'active'
+        && (licOf(sid).type == 'permanent' || licOf(sid).expiresAt > request.time);
+    }
+    function member(sid) { return isDevice(sid) && licOk(sid); }
+    function admin(sid) { return isAdminDev(sid) && licOk(sid); }
+
+    // نیا فون رجسٹر ہو سکتا ہے: ایڈمن (لائسنس کی کے ثبوت سے) یا استاد (اسکول کوڈ کے ثبوت سے)
+    function newDevOk(sid) {
+      return (request.resource.data.role == 'admin'
+          && getAfter(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.schoolId == sid
+          && getAfter(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.deviceId == request.resource.data.deviceId
+          && getAfter(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.status == 'active')
+        || (request.resource.data.role == 'teacher'
+          && get(/databases/$(database)/documents/schoolCodes/$(request.resource.data.schoolCode)).data.schoolId == sid
+          && licOk(sid));
+    }
+
+    // ---------- لائسنس (بنانا، بلاک کرنا، ڈیوائس ری سیٹ: صرف کنسول سے) ----------
+    match /licenses/{key} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow update: if signedIn()
+        && resource.data.status == 'active'
+        && (resource.data.type == 'permanent' || resource.data.expiresAt > request.time)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId', 'activatedAt', 'schoolId'])
+        && (resource.data.deviceId == '' || resource.data.deviceId == request.resource.data.deviceId)
+        && (resource.data.schoolId == '' || resource.data.schoolId == request.resource.data.schoolId);
+      allow create, delete: if false;
+    }
+
+    // ---------- اسکول کوڈ (اساتذہ کے فون جوڑنے کے لیے) ----------
+    match /schoolCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.code == code;
+      allow update, delete: if false;
     }
 
     match /schools/{sid} {
-      allow read: if inSchool(sid);
-      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isAdmin(sid);
+      allow get: if isDevice(sid);
+      allow create: if signedIn()
+        && getAfter(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.schoolId == sid
+        && getAfter(/databases/$(database)/documents/licenses/$(request.resource.data.licenseKey)).data.status == 'active';
+      allow update: if admin(sid);
 
-      // اسکول کا ہر رکن پڑھ اور لکھ سکتا ہے
-      match /students/{doc}        { allow read, write: if inSchool(sid); }
-      match /attendance/{doc}      { allow read, write: if inSchool(sid); }
-      match /closures/{doc}        { allow read, write: if inSchool(sid); }
-      match /staffAttendance/{doc} { allow read, write: if inSchool(sid); }
-      match /exams/{doc}           { allow read, write: if inSchool(sid); }
-      match /marks/{doc}           { allow read, write: if inSchool(sid); }
-      match /notifications/{doc}   { allow read, write: if inSchool(sid); }
+      match /devices/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdminDev(sid));
+        allow create: if signedIn() && request.auth.uid == uid && newDevOk(sid);
+        allow update: if isAdminDev(sid) || (signedIn() && request.auth.uid == uid && newDevOk(sid));
+        allow delete: if isAdminDev(sid);
+      }
 
-      // صرف ایڈمن لکھ سکتا ہے
-      match /holidays/{doc}      { allow read: if inSchool(sid); allow write: if isAdmin(sid); }
-      match /notices/{doc}       { allow read: if inSchool(sid); allow write: if isAdmin(sid); }
-      match /feeStructures/{doc} { allow read: if isAdmin(sid);  allow write: if isAdmin(sid); }
-      match /vouchers/{doc}      { allow read: if isAdmin(sid);  allow write: if isAdmin(sid); }
-      match /audit/{doc}         { allow read: if isAdmin(sid);  allow create: if inSchool(sid); }
+      // اساتذہ: لاگ ان کے لیے ایک استاد کی دستاویز پڑھ سکتے ہیں، فہرست اور تبدیلی صرف ایڈمن
+      match /teachers/{tid} {
+        allow get: if member(sid);
+        allow list: if admin(sid);
+        allow write: if admin(sid);
+      }
 
-      // شکایات: استاد صرف اپنی دیکھے، ایڈمن سب
-      match /complaints/{doc} {
-        allow read: if isAdmin(sid) || (inSchool(sid) && resource.data.createdBy == request.auth.uid);
-        allow create: if inSchool(sid) && request.resource.data.createdBy == request.auth.uid;
-        allow update, delete: if isAdmin(sid);
+      // اسکول کا ہر رکن (ایڈمن یا استاد)
+      match /students/{d}        { allow read, write: if member(sid); }
+      match /attendance/{d}      { allow read, write: if member(sid); }
+      match /closures/{d}        { allow read, write: if member(sid); }
+      match /staffAttendance/{d} { allow read, write: if member(sid); }
+      match /exams/{d}           { allow read, write: if member(sid); }
+      match /marks/{d}           { allow read, write: if member(sid); }
+      match /notifications/{d}   { allow read, write: if member(sid); }
+      match /complaints/{d} {
+        allow read, create: if member(sid);
+        allow update, delete: if admin(sid);
+      }
+
+      // پڑھنا سب، لکھنا صرف ایڈمن
+      match /holidays/{d} { allow read: if member(sid); allow write: if admin(sid); }
+      match /notices/{d}  { allow read: if member(sid); allow write: if admin(sid); }
+
+      // صرف ایڈمن
+      match /feeStructures/{d} { allow read, write: if admin(sid); }
+      match /vouchers/{d}      { allow read, write: if admin(sid); }
+      match /audit/{d} {
+        allow read: if admin(sid);
+        allow create: if member(sid);
       }
     }
   }

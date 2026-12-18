@@ -3,7 +3,6 @@ package com.nigran.attendance.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,11 +44,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.nigran.attendance.camera.FrontCameraQrScanner
+import coil.compose.AsyncImage
 import com.nigran.attendance.camera.IdCardCamera
+import com.nigran.attendance.data.IdPhotos
+import com.nigran.attendance.data.Prefs
 import com.nigran.attendance.data.Repo
 import com.nigran.attendance.data.Student
 import com.nigran.attendance.data.fmtNum
+import com.nigran.attendance.data.idKey
 import com.nigran.attendance.data.parseNum
 import kotlinx.coroutines.launch
 
@@ -75,7 +77,7 @@ fun StudentsScreen() {
         .filter { cls.isBlank() || classKey(it.className) == classKey(cls) }
         .filter {
             q.isBlank() || it.name.contains(q, true) || it.fatherName.contains(q, true) ||
-                it.idNumber.contains(q, true) || it.qrCode.contains(q, true) || it.admissionNo.contains(q, true)
+                it.idNumber.contains(q, true) || it.admissionNo.contains(q, true)
         }
         .sortedWith(Comparator { a, b ->
             val c = compareClassNames(a.className, b.className)
@@ -85,13 +87,14 @@ fun StudentsScreen() {
     Screen(
         title = tr("طلبہ", "Students"),
         actions = {
+            IconButton(onClick = { nav.push(Route.QrCards) }) { Icon(Icons.Default.QrCode, contentDescription = "QR") }
             if (me.role == "admin") {
                 IconButton(onClick = {
                     fun esc(s: String) = "\"" + s.replace("\"", "\"\"") + "\""
-                    val head = "Name,Father,Class,Section,Gender,DOB,Admission,ID,Phone,Address,Status,QR"
+                    val head = "ID,Name,Father,Class,Section,Gender,DOB,Admission,Phone,Address,Status"
                     val body = filtered.joinToString("\n") { s ->
-                        listOf(s.name, s.fatherName, s.className, s.section, s.gender, s.dob, s.admissionNo,
-                            s.idNumber, s.parentPhone, s.address, s.status, s.qrCode).joinToString(",") { esc(it) }
+                        listOf(s.idNumber, s.name, s.fatherName, s.className, s.section, s.gender, s.dob, s.admissionNo,
+                            s.parentPhone, s.address, s.status).joinToString(",") { esc(it) }
                     }
                     try {
                         PdfKit.share(ctx, PdfKit.csv(ctx, "students.csv", head + "\n" + body), "text/csv")
@@ -131,7 +134,7 @@ fun StudentsScreen() {
                                     "${tr("ولد", "S/O")}: ${s.fatherName} • ${classLabel(s.className)} ${s.section}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                Text(s.parentPhone, style = MaterialTheme.typography.bodySmall)
+                                Text("ID: ${s.idNumber}", style = MaterialTheme.typography.bodySmall)
                             }
                             if (s.status != "active") Pill(statusLabel(s.status), ColGray)
                         }
@@ -150,25 +153,24 @@ fun StudentFormScreen(id: String?) {
     val scope = rememberCoroutineScope()
     val cam = LocalCamera.current
     val students by remember { Repo.students() }.collectAsState(initial = emptyList())
-    val newId = remember { Repo.newId("students") }
     val existing = students.firstOrNull { it.id == id }
-    var f by remember(existing?.id) { mutableStateOf(existing ?: Student(id = id ?: newId)) }
-    var discText by remember(existing?.id) { mutableStateOf(if (existing != null && existing.feeDiscount > 0) fmtNum(existing.feeDiscount) else "") }
-    var active by remember { mutableIntStateOf(0) }       // 0 کوئی نہیں، 1 QR، 2 ID کارڈ
+    var f by remember(existing?.id) { mutableStateOf(existing ?: Student()) }
+    var discText by remember(existing?.id) {
+        mutableStateOf(if (existing != null && existing.feeDiscount > 0) fmtNum(existing.feeDiscount) else "")
+    }
+    var pending by remember { mutableStateOf<Uri?>(null) }       // نئی لی گئی تصویر (ابھی محفوظ نہیں)
+    var camOpen by remember { mutableIntStateOf(0) }              // 0 بند، 1 کھلا
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    val sid = idKey(f.idNumber)
+    val localPhoto = if (sid.isNotBlank() && IdPhotos.exists(ctx, sid)) IdPhotos.file(ctx, sid) else null
+
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            scope.launch {
-                val b = uriToBase64(ctx, uri)
-                if (b.isNotBlank()) f = f.copy(idCardBase64 = b)
-            }
+            pending = uri
+            error = null
         }
-    }
-
-    fun toggleCam(target: Int) {
-        if (!cam.granted) cam.request() else active = if (active == target) 0 else target
     }
 
     val classChips = (CLASS_PRESETS + distinctClasses(students)).distinctBy { classKey(it) }
@@ -177,61 +179,59 @@ fun StudentFormScreen(id: String?) {
         title = if (existing == null) tr("طالبعلم کا اندراج کریں", "Add student") else tr("طالبعلم کی ترمیم", "Edit student"),
         scroll = true
     ) {
-        // ---------- 1. QR ----------
-        SectionCard(tr("1. QR کوڈ", "1. QR code")) {
-            if (f.qrCode.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ColGreen)
-                    SpaceW(8)
-                    Text(f.qrCode, fontWeight = FontWeight.SemiBold)
+        // ---------- 1. ID نمبر اور QR ----------
+        SectionCard(tr("1. ID نمبر اور QR", "1. ID number and QR")) {
+            Field(
+                f.idNumber, { f = f.copy(idNumber = it); error = null },
+                tr("ID نمبر (اسکول کا دیا ہوا)", "ID number (given by school)"),
+                enabled = existing == null
+            )
+            if (sid.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QrPreview(f.idNumber.trim(), 120.dp)
+                    Column {
+                        Text("${f.name.ifBlank { "—" }} s/o ${f.fatherName.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall)
+                        Text("Class ${f.className.ifBlank { "—" }}", style = MaterialTheme.typography.bodySmall)
+                        Text("Id no : ${f.idNumber.trim()}", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-            }
-            Field(f.qrCode, { f = f.copy(qrCode = it); error = null }, tr("QR کوڈ", "QR code"))
-            OutlinedButton(onClick = { toggleCam(1) }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                SpaceW(8)
-                Text(if (active == 1) tr("کیمرہ بند کریں", "Close camera") else tr("QR کوڈ اسکین کریں", "Scan QR code"))
-            }
-            if (active == 1 && cam.granted) {
-                Card(
-                    modifier = Modifier.fillMaxWidth().height(240.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                ) {
-                    FrontCameraQrScanner(onQrDetected = { code ->
-                        f = f.copy(qrCode = code)
-                        active = 0
-                        error = null
-                    })
+                Text(tr("QR بنانے سے پہلے نیچے نام، ولدیت اور کلاس بھر لیں۔", "Fill name, father and class below before generating the QR."),
+                    style = MaterialTheme.typography.bodySmall)
+                PdfActions {
+                    PdfKit.qrSheet(ctx, listOf(qrItemOf(f.copy(idNumber = f.idNumber.trim()))), "qr_$sid.pdf")
                 }
             }
         }
 
-        // ---------- 2. ID کارڈ ----------
-        SectionCard(tr("2. ID کارڈ", "2. ID card")) {
-            if (active == 2 && cam.granted) {
+        // ---------- 2. ID کارڈ کی تصویر (صرف اس فون میں) ----------
+        SectionCard(tr("2. ID کارڈ کی تصویر (صرف اس فون میں محفوظ)", "2. ID card photo (stored on this phone only)")) {
+            if (camOpen == 1 && cam.granted) {
                 IdCardCamera(
                     modifier = Modifier.fillMaxWidth().height(340.dp),
                     captureLabel = tr("تصویر لیں", "Take photo"),
                     onCaptured = { uri ->
-                        scope.launch {
-                            val b = uriToBase64(ctx, uri)
-                            if (b.isNotBlank()) f = f.copy(idCardBase64 = b)
-                            active = 0
-                            error = null
-                        }
+                        pending = uri
+                        camOpen = 0
+                        error = null
                     }
                 )
-                OutlinedButton(onClick = { active = 0 }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { camOpen = 0 }, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("کیمرہ بند کریں", "Close camera"))
                 }
             } else {
-                if (f.idCardBase64.isNotBlank()) {
-                    Base64Image(f.idCardBase64, Modifier.fillMaxWidth().height(190.dp), ContentScale.Fit)
+                val p = pending
+                if (p != null) {
+                    AsyncImage(model = p, contentDescription = null, modifier = Modifier.fillMaxWidth().height(200.dp), contentScale = ContentScale.Fit)
+                } else if (localPhoto != null) {
+                    AsyncImage(model = localPhoto, contentDescription = null, modifier = Modifier.fillMaxWidth().height(200.dp), contentScale = ContentScale.Fit)
                 }
-                OutlinedButton(onClick = { toggleCam(2) }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { if (!cam.granted) cam.request() else camOpen = 1 },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Icon(Icons.Default.Badge, contentDescription = null)
                     SpaceW(8)
-                    Text(if (f.idCardBase64.isNotBlank()) tr("دوبارہ لیں", "Retake") else tr("ID کارڈ اسکین کریں", "Scan ID card"))
+                    Text(if (pending != null || localPhoto != null) tr("دوبارہ لیں", "Retake") else tr("ID کارڈ اسکین کریں", "Scan ID card"))
                 }
                 OutlinedButton(onClick = { galleryLauncher.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null)
@@ -271,10 +271,9 @@ fun StudentFormScreen(id: String?) {
             )
             DateField(tr("تاریخ پیدائش", "Date of birth"), f.dob) { f = f.copy(dob = it) }
             Field(f.admissionNo, { f = f.copy(admissionNo = it) }, tr("داخلہ نمبر", "Admission no."))
-            Field(f.idNumber, { f = f.copy(idNumber = it); error = null }, tr("ID نمبر", "ID number"))
             Field(
                 f.parentPhone, { f = f.copy(parentPhone = it); error = null },
-                tr("سرپرست کا واٹس ایپ نمبر", "Guardian WhatsApp number"), keyboard = KeyboardType.Phone
+                tr("سرپرست کا نمبر (SMS اسی پر جائے گا)", "Guardian number (SMS goes here)"), keyboard = KeyboardType.Phone
             )
             Field(f.address, { f = f.copy(address = it) }, tr("پتا", "Address"), singleLine = false)
             Dd(
@@ -294,36 +293,36 @@ fun StudentFormScreen(id: String?) {
         Button(
             onClick = {
                 val isNew = existing == null
-                val qr = f.qrCode.trim()
                 val idn = f.idNumber.trim()
+                val key = idKey(idn)
                 val allowed = me.allowedClassKeys()
+                val L = Prefs.lang(ctx)
                 error = when {
-                    isNew && qr.isEmpty() -> trL(LocalLangOf(ctx), "پہلے QR کوڈ اسکین کریں", "Scan the QR code first")
-                    qr.isNotEmpty() && students.any { it.id != f.id && it.qrCode.equals(qr, true) } ->
-                        trL(LocalLangOf(ctx), "یہ QR کوڈ پہلے سے رجسٹر ہے", "This QR code is already registered")
-                    isNew && f.idCardBase64.isBlank() -> trL(LocalLangOf(ctx), "پہلے ID کارڈ کی تصویر لیں", "Take the ID card photo first")
-                    f.name.isBlank() -> trL(LocalLangOf(ctx), "طالبعلم کا نام درج کریں", "Enter the student's name")
-                    f.fatherName.isBlank() -> trL(LocalLangOf(ctx), "ولدیت درج کریں", "Enter the father's name")
-                    f.className.isBlank() -> trL(LocalLangOf(ctx), "کلاس درج کریں یا منتخب کریں", "Enter or choose a class")
-                    allowed != null && classKey(f.className) !in allowed ->
-                        trL(LocalLangOf(ctx), "آپ کو یہ کلاس تفویض نہیں", "This class is not assigned to you")
-                    idn.isEmpty() -> trL(LocalLangOf(ctx), "ID نمبر درج کریں", "Enter the ID number")
-                    students.any { it.id != f.id && it.idNumber.equals(idn, true) } ->
-                        trL(LocalLangOf(ctx), "یہ ID نمبر پہلے سے رجسٹر ہے", "This ID number is already registered")
+                    idn.isEmpty() -> trL(L, "ID نمبر درج کریں", "Enter the ID number")
+                    isNew && students.any { it.id == key } -> trL(L, "یہ ID نمبر پہلے سے رجسٹر ہے", "This ID number is already registered")
+                    isNew && pending == null && localPhoto == null -> trL(L, "پہلے ID کارڈ کی تصویر لیں", "Take the ID card photo first")
+                    f.name.isBlank() -> trL(L, "طالبعلم کا نام درج کریں", "Enter the student's name")
+                    f.fatherName.isBlank() -> trL(L, "ولدیت درج کریں", "Enter the father's name")
+                    f.className.isBlank() -> trL(L, "کلاس درج کریں یا منتخب کریں", "Enter or choose a class")
+                    allowed != null && classKey(f.className) !in allowed -> trL(L, "آپ کو یہ کلاس تفویض نہیں", "This class is not assigned to you")
                     f.parentPhone.filter { c -> c.isDigit() }.length < 10 ->
-                        trL(LocalLangOf(ctx), "درست واٹس ایپ نمبر درج کریں (مثال: 03001234567)", "Enter a valid WhatsApp number")
+                        trL(L, "درست نمبر درج کریں (مثال: 03001234567)", "Enter a valid number (e.g. 03001234567)")
                     else -> null
                 }
                 if (error == null) {
                     val saved = f.copy(
-                        qrCode = qr, idNumber = idn, name = f.name.trim(), fatherName = f.fatherName.trim(),
+                        id = key, idNumber = idn, name = f.name.trim(), fatherName = f.fatherName.trim(),
                         className = f.className.trim(), parentPhone = f.parentPhone.trim(),
                         feeDiscount = if (me.role == "admin") parseNum(discText) else f.feeDiscount,
                         createdAt = if (f.createdAt == 0L) System.currentTimeMillis() else f.createdAt
                     )
-                    Repo.put("students", saved.id, saved)
-                    Repo.audit(if (isNew) "student_add" else "student_edit", "${saved.name} (${saved.className})")
-                    nav.pop()
+                    val p = pending
+                    scope.launch {
+                        if (p != null) IdPhotos.saveFromUri(ctx, p, key)
+                        Repo.put("students", key, saved)
+                        Repo.audit(if (isNew) "student_add" else "student_edit", "${saved.name} (${saved.className})")
+                        nav.pop()
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth().height(52.dp)
@@ -348,6 +347,7 @@ fun StudentFormScreen(id: String?) {
             text = tr("یہ ریکارڈ ہمیشہ کے لیے مٹ جائے گا۔", "This record will be permanently removed."),
             onYes = {
                 Repo.remove("students", f.id)
+                IdPhotos.delete(ctx, f.id)
                 Repo.audit("student_delete", "${f.name} (${f.className})")
                 confirmDelete = false
                 nav.pop()
@@ -356,6 +356,3 @@ fun StudentFormScreen(id: String?) {
         )
     }
 }
-
-/** غیر کمپوزیبل جگہوں کے لیے موجودہ زبان */
-fun LocalLangOf(ctx: android.content.Context): AppLanguage = com.nigran.attendance.data.Prefs.lang(ctx)

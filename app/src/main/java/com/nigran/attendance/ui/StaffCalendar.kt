@@ -40,8 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nigran.attendance.data.Holiday
+import com.nigran.attendance.data.Crypto
+import com.nigran.attendance.data.Prefs
 import com.nigran.attendance.data.Repo
-import com.nigran.attendance.data.UserProfile
+import com.nigran.attendance.data.TeacherDoc
+import com.nigran.attendance.data.nameKey
 import com.nigran.attendance.data.todayKey
 import kotlinx.coroutines.launch
 
@@ -50,22 +53,26 @@ import kotlinx.coroutines.launch
 @Composable
 fun StaffScreen() {
     val ctx = LocalContext.current
-    val me = LocalMe.current
-    val scope = rememberCoroutineScope()
-    val staff by remember { Repo.staff() }.collectAsState(initial = emptyList())
+    val teachers by remember { Repo.teachers() }.collectAsState(initial = emptyList())
     val students by remember { Repo.students() }.collectAsState(initial = emptyList())
     val classChips = (CLASS_PRESETS + distinctClasses(students)).distinctBy { classKey(it) }
 
     var showAdd by remember { mutableStateOf(false) }
-    var edit by remember { mutableStateOf<UserProfile?>(null) }
+    var edit by remember { mutableStateOf<TeacherDoc?>(null) }
+    var confirmDelete by remember { mutableStateOf<TeacherDoc?>(null) }
 
     Screen(
-        title = tr("عملہ", "Staff"),
+        title = tr("اساتذہ", "Teachers"),
         actions = { IconButton(onClick = { showAdd = true }) { Icon(Icons.Default.Add, contentDescription = null) } }
     ) {
-        if (staff.isEmpty()) Empty(tr("کوئی عملہ نہیں", "No staff"))
+        Text(
+            tr("استاد کو صرف نام اور پاس ورڈ دیں۔ استاد کے فون کو جوڑنے کے لیے پروفائل میں موجود اسکول کوڈ دیں۔",
+                "Give the teacher just a name and password. To link a teacher's phone, share the school code shown in Profile."),
+            style = MaterialTheme.typography.bodySmall
+        )
+        if (teachers.isEmpty()) Empty(tr("ابھی کوئی استاد شامل نہیں", "No teachers yet"))
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(staff.sortedBy { it.name.lowercase() }, key = { it.uid }) { u ->
+            items(teachers.sortedBy { it.name.lowercase() }, key = { it.id }) { u ->
                 Card(modifier = Modifier.fillMaxWidth().clickable { edit = u }) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -74,18 +81,12 @@ fun StaffScreen() {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(u.name, fontWeight = FontWeight.Bold)
-                            Text(u.email, style = MaterialTheme.typography.bodySmall)
-                            if (u.role == "teacher") {
-                                Text(
-                                    tr("کلاسیں: ", "Classes: ") + if (u.classes.isEmpty()) tr("تمام", "All") else u.classes.joinToString("، "),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
+                            Text(
+                                tr("کلاسیں: ", "Classes: ") + if (u.classes.isEmpty()) tr("تمام", "All") else u.classes.joinToString("، "),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Pill(if (u.role == "admin") tr("ایڈمن", "Admin") else tr("استاد", "Teacher"), ColNavy)
-                            if (!u.active) Pill(tr("غیر فعال", "Disabled"), ColRed)
-                        }
+                        if (!u.active) Pill(tr("بند", "Disabled"), ColRed)
                     }
                 }
             }
@@ -94,118 +95,121 @@ fun StaffScreen() {
 
     if (showAdd) {
         var name by remember { mutableStateOf("") }
-        var email by remember { mutableStateOf("") }
         var phone by remember { mutableStateOf("") }
         var pass by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf("teacher") }
         var classes by remember { mutableStateOf(listOf<String>()) }
-        var busy by remember { mutableStateOf(false) }
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { if (!busy) showAdd = false },
-            title = { Text(tr("نیا عملہ", "Add staff")) },
+            onDismissRequest = { showAdd = false },
+            title = { Text(tr("نیا استاد", "Add teacher")) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Field(name, { name = it }, tr("نام", "Name"))
-                    Field(email, { email = it }, tr("ای میل", "Email"), keyboard = KeyboardType.Email)
-                    Field(phone, { phone = it }, tr("فون", "Phone"), keyboard = KeyboardType.Phone)
-                    Field(pass, { pass = it }, tr("عارضی پاس ورڈ (کم از کم 6 حرف)", "Temporary password (min 6)"))
-                    Dd(
-                        label = tr("کردار", "Role"),
-                        options = listOf("teacher", "admin"),
-                        selected = role,
-                        onSelect = { role = it },
-                        display = { if (it == "admin") tr("ایڈمن", "Admin") else tr("استاد", "Teacher") }
-                    )
-                    if (role == "teacher") {
-                        Text(tr("تفویض شدہ کلاسیں (خالی = تمام)", "Assigned classes (empty = all)"))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(classChips) { c ->
-                                FilterChip(
-                                    selected = c in classes,
-                                    onClick = { classes = if (c in classes) classes - c else classes + c },
-                                    label = { Text(c) }
-                                )
-                            }
+                    Field(name, { name = it }, "Teacher name")
+                    Field(pass, { pass = it }, "Password")
+                    Field(phone, { phone = it }, tr("فون (اختیاری)", "Phone (optional)"), keyboard = KeyboardType.Phone)
+                    Text(tr("تفویض شدہ کلاسیں (خالی = تمام)", "Assigned classes (empty = all)"))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(classChips) { c ->
+                            FilterChip(
+                                selected = c in classes,
+                                onClick = { classes = if (c in classes) classes - c else classes + c },
+                                label = { Text(c) }
+                            )
                         }
                     }
                     if (err != null) Text(err ?: "", color = MaterialTheme.colorScheme.error)
-                    if (busy) CircularProgressIndicator()
                 }
             },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    if (name.isBlank() || email.isBlank() || pass.length < 6) {
-                        err = trL(com.nigran.attendance.data.Prefs.lang(ctx), "نام، ای میل اور 6 حرف کا پاس ورڈ ضروری ہیں", "Name, email and a 6+ character password are required")
-                    } else {
-                        busy = true
-                        scope.launch {
-                            val e = Repo.createStaff(ctx, name, email, phone, pass, role, if (role == "teacher") classes else emptyList())
-                            busy = false
-                            if (e == null) showAdd = false else err = e
+                TextButton(onClick = {
+                    val L = Prefs.lang(ctx)
+                    when {
+                        name.isBlank() || pass.length < 4 ->
+                            err = trL(L, "نام اور کم از کم 4 حرف کا پاس ورڈ درکار ہے", "Name and a password of at least 4 characters are required")
+                        teachers.any { it.id == nameKey(name) } ->
+                            err = trL(L, "اس نام کا استاد پہلے سے موجود ہے", "A teacher with this name already exists")
+                        else -> {
+                            Repo.saveTeacher(Repo.newTeacher(name, pass, phone, classes))
+                            Repo.audit("teacher_add", name.trim())
+                            showAdd = false
                         }
                     }
                 }) { Text(tr("شامل کریں", "Add")) }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { showAdd = false }) { Text(tr("منسوخ", "Cancel")) } }
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text(tr("منسوخ", "Cancel")) } }
         )
     }
 
     val u = edit
     if (u != null) {
-        var name by remember(u.uid) { mutableStateOf(u.name) }
-        var phone by remember(u.uid) { mutableStateOf(u.phone) }
-        var classes by remember(u.uid) { mutableStateOf(u.classes) }
-        var active by remember(u.uid) { mutableStateOf(u.active) }
-        var info by remember(u.uid) { mutableStateOf<String?>(null) }
+        var phone by remember(u.id) { mutableStateOf(u.phone) }
+        var classes by remember(u.id) { mutableStateOf(u.classes) }
+        var active by remember(u.id) { mutableStateOf(u.active) }
+        var newPass by remember(u.id) { mutableStateOf("") }
+        var err by remember(u.id) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { edit = null },
-            title = { Text(u.email) },
+            title = { Text(u.name) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Field(name, { name = it }, tr("نام", "Name"))
+                    Field(newPass, { newPass = it }, tr("نیا پاس ورڈ (بدلنا ہو تو)", "New password (to change)"))
                     Field(phone, { phone = it }, tr("فون", "Phone"), keyboard = KeyboardType.Phone)
-                    if (u.role == "teacher") {
-                        Text(tr("تفویض شدہ کلاسیں (خالی = تمام)", "Assigned classes (empty = all)"))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(classChips) { c ->
-                                FilterChip(
-                                    selected = c in classes,
-                                    onClick = { classes = if (c in classes) classes - c else classes + c },
-                                    label = { Text(c) }
-                                )
-                            }
+                    Text(tr("تفویض شدہ کلاسیں (خالی = تمام)", "Assigned classes (empty = all)"))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(classChips) { c ->
+                            FilterChip(
+                                selected = c in classes,
+                                onClick = { classes = if (c in classes) classes - c else classes + c },
+                                label = { Text(c) }
+                            )
                         }
                     }
-                    if (u.uid != me.uid) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Switch(checked = active, onCheckedChange = { active = it })
-                            Text(tr("اکاؤنٹ فعال", "Account active"))
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Switch(checked = active, onCheckedChange = { active = it })
+                        Text(tr("اکاؤنٹ فعال", "Account active"))
                     }
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch { info = Repo.resetPassword(u.email) ?: "✓ Email sent" }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(tr("پاس ورڈ ری سیٹ ای میل", "Send password reset email")) }
-                    if (info != null) Text(info ?: "")
+                    OutlinedButton(onClick = { confirmDelete = u; edit = null }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("استاد حذف کریں", "Delete teacher"), color = ColRed)
+                    }
+                    if (err != null) Text(err ?: "", color = MaterialTheme.colorScheme.error)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    Repo.updateUser(u.uid, mapOf("name" to name.trim(), "phone" to phone.trim(), "classes" to classes, "active" to active))
-                    Repo.audit("staff_edit", name)
-                    edit = null
+                    if (newPass.isNotEmpty() && newPass.length < 4) {
+                        err = trL(Prefs.lang(ctx), "پاس ورڈ کم از کم 4 حرف", "Password must be at least 4 characters")
+                    } else {
+                        var t = u.copy(phone = phone.trim(), classes = classes, active = active)
+                        if (newPass.isNotEmpty()) {
+                            val salt = Crypto.newSalt()
+                            t = t.copy(salt = salt, hash = Crypto.hash(newPass, salt))
+                        }
+                        Repo.saveTeacher(t)
+                        Repo.audit("teacher_edit", u.name)
+                        edit = null
+                    }
                 }) { Text(tr("محفوظ کریں", "Save")) }
             },
             dismissButton = { TextButton(onClick = { edit = null }) { Text(tr("منسوخ", "Cancel")) } }
+        )
+    }
+
+    val del = confirmDelete
+    if (del != null) {
+        ConfirmDialog(
+            title = tr("استاد حذف کریں؟", "Delete teacher?"), text = del.name,
+            onYes = {
+                Repo.remove("teachers", del.id)
+                Repo.audit("teacher_delete", del.name)
+                confirmDelete = null
+            },
+            onNo = { confirmDelete = null }
         )
     }
 }

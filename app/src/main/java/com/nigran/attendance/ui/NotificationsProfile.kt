@@ -1,6 +1,10 @@
 package com.nigran.attendance.ui
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,49 +106,100 @@ fun ProfileScreen() {
     val ctx = LocalContext.current
     val me = LocalMe.current
     val school = LocalSchool.current
-    val scope = rememberCoroutineScope()
-    var msg by remember { mutableStateOf<String?>(null) }
+    val lic by Repo.license.collectAsState()
+    val admin = me.role == "admin"
+
     Scaffold(bottomBar = { BottomBar(2) }) { pad ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(pad).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(tr("پروفائل", "Profile"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
             SectionCard {
                 Text(me.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(me.email)
                 if (me.phone.isNotBlank()) Text(me.phone)
-                Text(tr("کردار: ", "Role: ") + if (me.role == "admin") tr("ایڈمن", "Admin") else tr("استاد", "Teacher"))
+                Text(tr("کردار: ", "Role: ") + if (admin) tr("ایڈمن", "Admin") else tr("استاد", "Teacher"))
                 Text(tr("ادارہ: ", "School: ") + school.name)
-                if (me.role == "teacher") {
+                if (!admin) {
                     Text(
                         tr("کلاسیں: ", "Classes: ") +
                             if (me.classes.isEmpty()) tr("تمام", "All") else me.classes.joinToString("، ")
                     )
                 }
             }
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        val err = Repo.resetPassword(me.email)
-                        msg = err ?: trL(
-                            Prefs.lang(ctx),
-                            "پاس ورڈ بدلنے کا ای میل بھیج دیا گیا",
-                            "Password change email sent"
-                        )
+
+            if (admin) {
+                SectionCard(tr("لائسنس", "License")) {
+                    val l = lic
+                    if (l != null) {
+                        val k = l.key
+                        Text(tr("لائسنس کی: ", "License key: ") + (if (k.length > 4) "••••" + k.takeLast(4) else k))
+                        if (l.type == "permanent") {
+                            Text(
+                                tr("یہ لائسنس کی پرمننٹ ہے اور یہ ایکسپائر نہیں ہوگا۔", "This license key is permanent and will not expire."),
+                                color = ColGreen, fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            val now = maxOf(System.currentTimeMillis(), Prefs.maxSeen(ctx))
+                            val ms = (l.expiresAt?.time ?: 0L) - now
+                            if (ms <= 0L) {
+                                Text(tr("لائسنس ایکسپائر ہو چکا ہے", "License has expired"), color = ColRed, fontWeight = FontWeight.Bold)
+                            } else {
+                                val days = ms / 86400000L
+                                val hours = (ms % 86400000L) / 3600000L
+                                Text(
+                                    tr("ایکسپائر ہونے میں باقی وقت: $days دن، $hours گھنٹے", "Time left before expiry: $days days, $hours hours"),
+                                    color = if (days <= 7) ColRed else ColGreen, fontWeight = FontWeight.Bold
+                                )
+                                if (days <= 7) {
+                                    Text(
+                                        tr("براہ کرم وقت پر چارجز ادا کر کے لائسنس کی تجدید کرائیں۔", "Please renew the license on time."),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(tr("لائسنس کی معلومات لوڈ ہو رہی ہیں…", "Loading license info…"))
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(tr("پاس ورڈ بدلیں (ای میل)", "Change password (email)")) }
-            if (msg != null) Text(msg ?: "", color = MaterialTheme.colorScheme.primary)
+                    HorizontalDividerSpace()
+                    Text(tr("اسکول کوڈ (اساتذہ کے فون جوڑنے کے لیے):", "School code (to link teacher phones):"))
+                    Text(school.code, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    OutlinedButton(onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Nigran — ${school.name}\nSchool code: ${school.code}")
+                        }
+                        ctx.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }) { Text(tr("اسکول کوڈ شیئر کریں", "Share school code")) }
+                }
+            }
+
+            SectionCard(tr("اہم نوٹس", "Important notice")) {
+                Text(
+                    tr(
+                        "اگر کمپنی کے اصول و ضوابط کے خلاف کوئی بھی کام کیا گیا تو ایپ کے لائسنس کینسل ہو سکتے ہیں۔",
+                        "If any action is taken against the company's terms and conditions, the app licenses may be cancelled."
+                    ),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             Button(
-                onClick = {
-                    Prefs.clearSession(ctx)
-                    Repo.logout()
-                },
+                onClick = { Repo.logout(ctx) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = ColRed)
             ) { Text(tr("لاگ آؤٹ", "Logout")) }
         }
     }
+}
+
+@Composable
+private fun HorizontalDividerSpace() {
+    androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 }

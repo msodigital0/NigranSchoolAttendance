@@ -23,7 +23,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = computedVersionCode
-        versionName = "2.0"
+        versionName = "3.0"
     }
 
     signingConfigs {
@@ -94,6 +94,9 @@ dependencies {
 
     // ML Kit Barcode Scanning
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
+    // QR code generator
+    implementation("com.google.zxing:core:3.5.3")
 
     // Coil
     implementation("io.coil-kt:coil-compose:2.7.0")

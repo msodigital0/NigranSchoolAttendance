@@ -139,12 +139,16 @@ fun HomeScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.nigran_logo),
-                contentDescription = "Nigran",
-                modifier = Modifier.height(110.dp),
-                contentScale = ContentScale.Fit
-            )
+            if (school.logoBase64.isNotBlank()) {
+                Base64Image(school.logoBase64, Modifier.height(110.dp), ContentScale.Fit)
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.nigran_logo),
+                    contentDescription = "Nigran",
+                    modifier = Modifier.height(110.dp),
+                    contentScale = ContentScale.Fit
+                )
+            }
             Text(
                 text = school.name.ifBlank { "Nigran" },
                 style = MaterialTheme.typography.titleLarge,

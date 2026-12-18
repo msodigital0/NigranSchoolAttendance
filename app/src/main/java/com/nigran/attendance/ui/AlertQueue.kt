@@ -26,25 +26,29 @@ object Templates {
     fun default(kind: String, lang: AppLanguage): String = when (kind) {
         "present" -> trL(
             lang,
-            "السلام علیکم! آپ کا بچہ {name} ({class}) آج {time} بجے {school} پہنچ گیا ہے۔",
-            "Assalam o Alaikum! Your child {name} ({class}) arrived at {school} today at {time}."
+            "{school}: آپ کا بچہ {name} ({class}) آج {time} بجے حاضر ہوا۔",
+            "{school}: {name} ({class}) arrived at {time}."
         )
         "absent" -> trL(
             lang,
-            "السلام علیکم! آپ کا بچہ {name} ({class}) آج {date} کو {school} سے غیر حاضر ہے۔",
-            "Assalam o Alaikum! Your child {name} ({class}) is absent from {school} today ({date})."
+            "{school}: آپ کا بچہ {name} ({class}) آج {date} کو غیر حاضر ہے۔",
+            "{school}: {name} ({class}) is absent today ({date})."
         )
         "late" -> trL(
             lang,
-            "السلام علیکم! آپ کا بچہ {name} ({class}) آج دیر سے ({time} بجے) {school} پہنچا ہے۔",
-            "Assalam o Alaikum! Your child {name} ({class}) arrived late at {school} today ({time})."
+            "{school}: آپ کا بچہ {name} ({class}) آج دیر سے ({time} بجے) پہنچا۔",
+            "{school}: {name} ({class}) arrived late at {time}."
         )
         else -> trL(
             lang,
-            "السلام علیکم! آپ کا بچہ {name} ({class}) آج {date} کو رخصت پر ہے۔",
-            "Assalam o Alaikum! Your child {name} ({class}) is on leave today ({date})."
+            "{school}: آپ کا بچہ {name} ({class}) آج رخصت پر ہے۔",
+            "{school}: {name} ({class}) is on leave today."
         )
     }
+
+    /** والدین کے پیغام کی زبان (اسکول کی سیٹنگ) */
+    fun msgLang(school: School): AppLanguage =
+        if (school.msgLang == "en") AppLanguage.ENGLISH else AppLanguage.URDU
 
     fun render(
         school: School, kind: String, lang: AppLanguage,

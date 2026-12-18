@@ -18,7 +18,16 @@ data class School(
     val tplPresent: String = "",
     val tplAbsent: String = "",
     val tplLate: String = "",
-    val tplLeave: String = ""
+    val tplLeave: String = "",
+    val code: String = "",                  // اساتذہ کے فون جوڑنے کا اسکول کوڈ
+    val licenseKey: String = "",
+    val logoBase64: String = "",
+    val msgLang: String = "ur",             // والدین کے پیغام کی زبان: ur | en
+    val smsAuto: Boolean = false,
+    val smsPresent: Boolean = true,
+    val smsLate: Boolean = true,
+    val smsAbsent: Boolean = true,
+    val smsLeave: Boolean = true
 )
 
 data class UserProfile(
@@ -33,8 +42,7 @@ data class UserProfile(
 )
 
 data class Student(
-    val id: String = "",
-    val qrCode: String = "",
+    val id: String = "",                    // = idKey(idNumber)
     val name: String = "",
     val fatherName: String = "",
     val className: String = "",
@@ -47,7 +55,7 @@ data class Student(
     val address: String = "",
     val status: String = "active",            // active | left | passed
     val feeDiscount: Double = 0.0,
-    val idCardBase64: String = "",
+    val qrPrinted: Boolean = false,
     val createdAt: Long = 0L
 )
 
@@ -194,6 +202,39 @@ data class Voucher(
     val createdAt: Long = 0L
 )
 
+data class License(
+    val key: String = "",
+    val schoolName: String = "",
+    val schoolId: String = "",
+    val status: String = "active",           // active | blocked | inactive
+    val type: String = "timed",              // timed | permanent
+    val expiresAt: java.util.Date? = null,
+    val deviceId: String = "",
+    val activatedAt: Long = 0L,
+    val maxTeacherDevices: Int = 5,
+    val offlineGraceDays: Int = 7,
+    val note: String = ""
+)
+
+data class TeacherDoc(
+    val id: String = "",
+    val name: String = "",
+    val salt: String = "",
+    val hash: String = "",
+    val phone: String = "",
+    val classes: List<String> = emptyList(),
+    val active: Boolean = true,
+    val createdAt: Long = 0L
+)
+
+data class DeviceDoc(
+    val role: String = "",                   // admin | teacher
+    val deviceId: String = "",
+    val licenseKey: String = "",
+    val schoolCode: String = "",
+    val createdAt: Long = 0L
+)
+
 data class AuditEntry(
     val id: String = "",
     val action: String = "",
@@ -203,6 +244,12 @@ data class AuditEntry(
 )
 
 // ---------------- helpers ----------------
+
+/** ID نمبر سے محفوظ دستاویز آئی ڈی (طالبعلم کی شناخت) */
+fun idKey(s: String): String = s.trim().replace(Regex("[^\\p{L}\\p{N}_-]"), "_")
+
+/** استاد کے نام سے دستاویز آئی ڈی */
+fun nameKey(s: String): String = idKey(s.trim().lowercase().replace(Regex("\\s+"), " "))
 
 private val US = Locale.US
 

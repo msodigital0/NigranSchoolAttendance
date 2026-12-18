@@ -43,7 +43,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import coil.compose.AsyncImage
 import com.nigran.attendance.camera.FrontCameraQrScanner
+import com.nigran.attendance.data.IdPhotos
+import com.nigran.attendance.data.idKey
+import com.nigran.attendance.data.TeacherDoc
+import com.nigran.attendance.sms.SmsQueue
+import com.nigran.attendance.sms.SmsSender
 import com.nigran.attendance.data.Attendance
 import com.nigran.attendance.data.Closure
 import com.nigran.attendance.data.Repo
@@ -128,7 +137,13 @@ fun AttClassScreen(className: String) {
     var showManual by remember { mutableStateOf(false) }
     var showEnd by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf<Student?>(null) }
-    var queue by remember { mutableStateOf<List<AlertItem>?>(null) }
+    val ctx = LocalContext.current
+    val msgL = Templates.msgLang(school)
+    val smsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(school.smsAuto) {
+        if (school.smsAuto && !SmsSender.granted(ctx)) smsLauncher.launch(Manifest.permission.SEND_SMS)
+    }
 
     LaunchedEffect(flashed) {
         if (flashed != null) {
@@ -137,37 +152,52 @@ fun AttClassScreen(className: String) {
         }
     }
 
+    fun smsAllowed(status: String): Boolean =
+        school.smsAuto && SmsSender.granted(ctx) && when (status) {
+            "P" -> school.smsPresent
+            "L" -> school.smsLate
+            "A" -> school.smsAbsent
+            else -> school.smsLeave
+        }
+
+    fun sendSms(s: Student, status: String, timeMs: Long) {
+        val kind = when (status) { "A" -> "absent"; "L" -> "late"; "V" -> "leave"; else -> "present" }
+        val msg = Templates.render(school, kind, msgL, s.name, classLabelPlain(s.className, msgL), todayKey(), hmOf(timeMs))
+        SmsQueue.enqueue(ctx, s.name, s.parentPhone, msg)
+    }
+
     fun mark(s: Student, status: String, manual: Boolean) {
         val date = todayKey()
         val ex = byStu[s.id]
+        val now = System.currentTimeMillis()
+        val already = ex != null && ex.status == status && ex.notified
+        val will = !already && s.parentPhone.isNotBlank() && smsAllowed(status)
         val rec = Attendance(
             id = "${date}_${s.id}", date = date, studentId = s.id, studentName = s.name,
-            className = s.className, status = status, time = System.currentTimeMillis(),
-            markedBy = me.uid, manual = manual,
-            notified = ex != null && ex.status == status && ex.notified
+            className = s.className, status = status, time = now,
+            markedBy = me.uid, manual = manual, notified = already || will
         )
         Repo.put("attendance", rec.id, rec)
+        if (will) sendSms(s, status, now)
         if (manual) Repo.audit("attendance_manual", "${s.name}: $status")
     }
 
-    fun buildQueue(extraAbsent: Set<String>): List<AlertItem> {
-        val date = todayKey()
-        return list.mapNotNull { s ->
+    /** جن کو SMS نہیں گیا (مثلاً اجازت یا خودکار آپشن بند تھا) انہیں اب بھیجتا ہے */
+    fun resendPending() {
+        var n = 0
+        if (!SmsSender.granted(ctx)) {
+            smsLauncher.launch(Manifest.permission.SEND_SMS)
+            return
+        }
+        list.forEach { s ->
             val ex = byStu[s.id]
-            val st = ex?.status ?: if (s.id in extraAbsent) "A" else null
-            val notified = ex?.notified ?: false
-            val want = st == "A" || st == "L" || st == "V" || (st == "P" && school.autoPresentAlert)
-            if (st == null || !want || notified || s.parentPhone.isBlank()) null
-            else {
-                val kind = when (st) { "A" -> "absent"; "L" -> "late"; "V" -> "leave"; else -> "present" }
-                val time = if (ex != null) hmOf(ex.time) else nowHm()
-                AlertItem(
-                    name = s.name, phone = s.parentPhone,
-                    message = Templates.render(school, kind, lang, s.name, classLabelPlain(s.className, lang), date, time),
-                    onSent = { Repo.patch("attendance", "${date}_${s.id}", mapOf("notified" to true)) }
-                )
+            if (ex != null && !ex.notified && s.parentPhone.isNotBlank() && (ex.status != "P" || school.smsPresent)) {
+                sendSms(s, ex.status, ex.time)
+                Repo.patch("attendance", ex.id, mapOf("notified" to true))
+                n++
             }
         }
+        banner = trL(msgL, "SMS قطار میں شامل: $n", "SMS queued: $n")
     }
 
     val presentCount = list.count { byStu[it.id]?.status == "P" }
@@ -190,7 +220,7 @@ fun AttClassScreen(className: String) {
                     FrontCameraQrScanner(
                         isScanningEnabled = flashed == null,
                         onQrDetected = { code ->
-                            val s = list.firstOrNull { it.qrCode.equals(code.trim(), true) }
+                            val s = list.firstOrNull { it.id == idKey(code) }
                             if (s != null) {
                                 val ex = byStu[s.id]
                                 val already = ex != null && (ex.status == "P" || ex.status == "L")
@@ -227,8 +257,9 @@ fun AttClassScreen(className: String) {
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (fl.idCardBase64.isNotBlank()) {
-                                Base64Image(fl.idCardBase64, Modifier.fillMaxWidth().height(140.dp), ContentScale.Fit)
+                            val ph = IdPhotos.file(ctx, fl.id)
+                            if (ph.exists()) {
+                                AsyncImage(model = ph, contentDescription = null, modifier = Modifier.fillMaxWidth().height(140.dp), contentScale = ContentScale.Fit)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF4CAF50))
@@ -258,12 +289,12 @@ fun AttClassScreen(className: String) {
                 Text(tr("مینول", "Manual"), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
-                onClick = { queue = buildQueue(emptySet()) },
+                onClick = { resendPending() },
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 6.dp)
             ) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                Text(tr("اطلاع", "Alerts"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("SMS", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (!closed) {
                 Button(
@@ -358,16 +389,11 @@ fun AttClassScreen(className: String) {
                 val d = todayKey()
                 Repo.put("closures", "${d}_$key", Closure("${d}_$key", d, className, me.uid))
                 Repo.audit("attendance_end", className)
-                queue = buildQueue(missing.map { it.id }.toSet())
             },
             onNo = { showEnd = false }
         )
     }
 
-    val q = queue
-    if (q != null) {
-        AlertQueueDialog(items = q, onDismiss = { queue = null })
-    }
 }
 
 /** کمپوزیبل کے باہر کلاس کا نام */
@@ -385,14 +411,14 @@ fun StaffAttScreen() {
     val recs by remember(date) { Repo.staffAttOn(date) }.collectAsState(initial = emptyList())
     val month = monthKeyOf()
     val monthRecs by remember { Repo.staffAttBetween("$month-01", "$month-31") }.collectAsState(initial = emptyList())
-    val staff by remember { if (admin) Repo.staff() else kotlinx.coroutines.flow.flowOf(listOf(me)) }
-        .collectAsState(initial = listOf(me))
-    var pick by remember { mutableStateOf<com.nigran.attendance.data.UserProfile?>(null) }
+    val staff by remember { if (admin) Repo.teachers() else kotlinx.coroutines.flow.flowOf(emptyList<TeacherDoc>()) }
+        .collectAsState(initial = emptyList<TeacherDoc>())
+    var pick by remember { mutableStateOf<TeacherDoc?>(null) }
 
-    fun setStatus(u: com.nigran.attendance.data.UserProfile, st: String) {
-        val rec = StaffAtt("${date}_${u.uid}", date, u.uid, u.name, st, System.currentTimeMillis())
+    fun setStatus(uid: String, name: String, st: String) {
+        val rec = StaffAtt("${date}_$uid", date, uid, name, st, System.currentTimeMillis())
         Repo.put("staffAttendance", rec.id, rec)
-        if (u.uid != me.uid) Repo.audit("staff_attendance", "${u.name}: $st")
+        if (uid != me.uid) Repo.audit("staff_attendance", "$name: $st")
     }
 
     Screen(tr("عملے کی حاضری", "Staff attendance")) {
@@ -406,7 +432,7 @@ fun StaffAttScreen() {
                     Text("${tr("وقت", "Time")}: ${hmOf(mine.time)}")
                 } else if (date == todayKey()) {
                     Button(
-                        onClick = { setStatus(me, if (nowHm() > school.lateAfter) "L" else "P") },
+                        onClick = { setStatus(me.uid, me.name, if (nowHm() > school.lateAfter) "L" else "P") },
                         modifier = Modifier.fillMaxWidth().height(52.dp)
                     ) { Text(tr("حاضری لگائیں", "Mark my attendance")) }
                 }
@@ -420,8 +446,8 @@ fun StaffAttScreen() {
         if (admin) {
             if (staff.isEmpty()) Empty(tr("کوئی عملہ نہیں", "No staff"))
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(staff, key = { it.uid }) { u ->
-                    val r = recs.firstOrNull { it.uid == u.uid }
+                items(staff, key = { it.id }) { u ->
+                    val r = recs.firstOrNull { it.uid == u.id }
                     Card(modifier = Modifier.fillMaxWidth().clickable { pick = u }) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -430,7 +456,7 @@ fun StaffAttScreen() {
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(u.name, fontWeight = FontWeight.Bold)
-                                Text(u.email, style = MaterialTheme.typography.bodySmall)
+                                Text(u.phone, style = MaterialTheme.typography.bodySmall)
                             }
                             if (r != null) Pill(attLabel(r.status), attColor(r.status))
                         }
@@ -449,7 +475,7 @@ fun StaffAttScreen() {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("P", "L", "A", "V").forEach { st ->
                         OutlinedButton(
-                            onClick = { setStatus(u, st); pick = null },
+                            onClick = { setStatus(u.id, u.name, st); pick = null },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(attLabel(st)) }
                     }

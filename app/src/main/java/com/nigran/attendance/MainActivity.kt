@@ -32,6 +32,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.nigran.attendance.data.Gate
 import com.nigran.attendance.data.Prefs
 import com.nigran.attendance.data.Repo
 import com.nigran.attendance.data.School
@@ -58,11 +59,13 @@ import com.nigran.attendance.ui.LocalNotifs
 import com.nigran.attendance.ui.LocalSchool
 import com.nigran.attendance.ui.LocalSetLang
 import com.nigran.attendance.ui.LocalVoice
+import com.nigran.attendance.ui.LockScreen
 import com.nigran.attendance.ui.MarksScreen
 import com.nigran.attendance.ui.Nav
 import com.nigran.attendance.ui.NotificationsScreen
 import com.nigran.attendance.ui.NoticesScreen
 import com.nigran.attendance.ui.ProfileScreen
+import com.nigran.attendance.ui.QrCardsScreen
 import com.nigran.attendance.ui.ReportsScreen
 import com.nigran.attendance.ui.ResultsScreen
 import com.nigran.attendance.ui.Route
@@ -105,9 +108,9 @@ private fun NigranRoot(voice: VoiceAnnouncer) {
     val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camGranted = it }
     val me by Repo.me.collectAsState()
     val school by Repo.school.collectAsState()
-    val loading by Repo.loading.collectAsState()
+    val gate by Repo.gate.collectAsState()
 
-    LaunchedEffect(Unit) { Repo.restore() }
+    LaunchedEffect(Unit) { Repo.restore(ctx) }
     LaunchedEffect(Unit) { Repo.errors.collect { toast(ctx, it) } }
 
     val dir = if (lang == AppLanguage.URDU) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -125,16 +128,24 @@ private fun NigranRoot(voice: VoiceAnnouncer) {
     ) {
         MaterialTheme(typography = nigranTypography(lang)) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                val g = gate
                 val m = me
                 when {
-                    loading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                    m == null -> AuthFlow(lang, setLang)
-                    else -> MainApp(m, school)
+                    g is Gate.Loading -> Spinner()
+                    g is Gate.LoggedOut -> AuthFlow(lang, setLang)
+                    g is Gate.Locked -> LockScreen(g.reason)
+                    m != null -> MainApp(m, school)
+                    else -> Spinner()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Spinner() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
     }
 }
 
@@ -146,9 +157,8 @@ private fun MainApp(me: UserProfile, school: School) {
     val notifs by remember { Repo.notifications() }.collectAsState(initial = emptyList())
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    // سیشن کی معلومات اور پس منظر میں اطلاعات کا ورکر
+    // پس منظر میں اطلاعات کا ورکر
     LaunchedEffect(me.uid) {
-        Prefs.saveSession(ctx, me.uid, me.schoolId, me.role)
         if (Prefs.lastNotif(ctx) == 0L) Prefs.setLastNotif(ctx, System.currentTimeMillis())
         Notifier.ensureChannel(ctx)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -202,6 +212,7 @@ private fun MainApp(me: UserProfile, school: School) {
             Route.Staff -> StaffScreen()
             Route.Settings -> SettingsScreen()
             Route.Audit -> AuditScreen()
+            Route.QrCards -> QrCardsScreen()
         }
     }
 }

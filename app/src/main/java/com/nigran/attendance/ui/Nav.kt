@@ -24,6 +24,7 @@ sealed class Route {
     data object Staff : Route()
     data object Settings : Route()
     data object Audit : Route()
+    data object QrCards : Route()
 }
 
 class Nav(val stack: SnapshotStateList<Route>) {

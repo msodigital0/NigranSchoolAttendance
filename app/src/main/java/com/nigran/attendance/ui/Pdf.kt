@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -26,9 +27,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.nigran.attendance.R
 import java.io.File
 import java.io.FileOutputStream
+
+data class QrItem(val id: String, val l1: String, val l2: String, val l3: String)
 
 object PdfKit {
     private const val W = 595
@@ -180,6 +187,71 @@ object PdfKit {
             y += 30f
         }
         page?.let { doc.finishPage(it) }
+        val file = outFile(ctx, fileName)
+        FileOutputStream(file).use { doc.writeTo(it) }
+        doc.close()
+        return file
+    }
+
+    private fun hasArabic(s: String): Boolean =
+        s.any { it.code in 0x0600..0x06FF || it.code in 0x0750..0x077F || it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF }
+
+    private fun drawQr(c: Canvas, text: String, x: Float, y: Float, size: Float) {
+        val hints = mapOf<EncodeHintType, Any>(
+            EncodeHintType.MARGIN to 0,
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M
+        )
+        val bm = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints)
+        val n = bm.width
+        val ms = size / n
+        val p = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL }
+        for (yy in 0 until bm.height) {
+            for (xx in 0 until n) {
+                if (bm.get(xx, yy)) {
+                    c.drawRect(x + xx * ms, y + yy * ms, x + (xx + 1) * ms + 0.4f, y + (yy + 1) * ms + 0.4f, p)
+                }
+            }
+        }
+    }
+
+    /** A4 پر 20 QR (4 × 5)، ہر QR کے نیچے نام s/o ولدیت، کلاس اور ID نمبر */
+    fun qrSheet(ctx: Context, items: List<QrItem>, fileName: String): File {
+        val tfUrdu = face(ctx)
+        val tfLatin = Typeface.DEFAULT
+        val cols = 4
+        val rows = 5
+        val per = cols * rows
+        val cellW = (W - 2 * M) / cols
+        val cellH = (H - 2 * M) / rows
+        val qrSize = 90f
+        val dash = Paint().apply {
+            color = Color.LTGRAY
+            style = Paint.Style.STROKE
+            strokeWidth = 0.7f
+            pathEffect = DashPathEffect(floatArrayOf(4f, 3f), 0f)
+        }
+        val doc = PdfDocument()
+        val pages = maxOf(1, (items.size + per - 1) / per)
+        for (pg in 0 until pages) {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pg + 1).create())
+            val c = page.canvas
+            for (k in 0 until per) {
+                val idx = pg * per + k
+                if (idx >= items.size) break
+                val q = items[idx]
+                val col = k % cols
+                val row = k / cols
+                val x0 = M + col * cellW
+                val y0 = M + row * cellH
+                c.drawRect(x0 + 2f, y0 + 2f, x0 + cellW - 2f, y0 + cellH - 2f, dash)
+                drawQr(c, q.id, x0 + (cellW - qrSize) / 2f, y0 + 12f, qrSize)
+                listOf(q.l1, q.l2, q.l3).forEachIndexed { i, t ->
+                    val tp = paint(if (hasArabic(t)) tfUrdu else tfLatin, 9.5f, i == 0, Paint.Align.CENTER)
+                    c.drawText(fit(t, tp, cellW - 10f), x0 + cellW / 2f, y0 + 12f + qrSize + 16f + i * 14f, tp)
+                }
+            }
+            doc.finishPage(page)
+        }
         val file = outFile(ctx, fileName)
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
