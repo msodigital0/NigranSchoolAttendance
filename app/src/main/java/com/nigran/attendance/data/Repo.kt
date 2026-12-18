@@ -334,13 +334,15 @@ object Repo {
         }
     }
 
-    /** ایڈمن لاگ ان: لائسنس کی سے */
+    /** ایڈمن لاگ ان: لائسنس کی سے (ہر مرحلہ الگ تاکہ ناکامی کی جگہ معلوم ہو) */
     suspend fun adminLogin(ctx: Context, keyRaw: String): String? {
         appCtx = ctx.applicationContext
         val key = keyRaw.trim().uppercase()
         if (key.isEmpty()) return m("لائسنس کی درج کریں", "Enter the license key")
+        var step = "auth"
         return try {
             val uid = ensureAnon()
+            step = "read"
             val ref = db.collection("licenses").document(key)
             val snap = ref.get(Source.SERVER).await()
             if (!snap.exists()) return m("لائسنس کی درست نہیں ہے۔", "Invalid license key.")
@@ -352,29 +354,38 @@ object Repo {
             if (lic.deviceId.isNotEmpty() && lic.deviceId != dev) return lockMessage("device")
 
             var sid = lic.schoolId
-            val batch = db.batch()
-            val creating = sid.isEmpty()
-            if (lic.deviceId.isEmpty() || creating) {
+            val needSchool = sid.isEmpty()
+            if (lic.deviceId.isEmpty() || needSchool) {
                 val upd = hashMapOf<String, Any>("deviceId" to dev, "activatedAt" to System.currentTimeMillis())
-                if (creating) {
+                if (needSchool) {
                     sid = db.collection("schools").document().id
                     upd["schoolId"] = sid
                 }
-                batch.update(ref, upd)
+                step = "license"
+                ref.update(upd).await()
             }
-            if (creating) {
+
+            val devRef = db.collection("schools").document(sid).collection("devices").document(uid)
+            val devDoc = DeviceDoc("admin", dev, key, "", System.currentTimeMillis())
+            step = "device"
+            val deviceOk = try {
+                devRef.set(devDoc).await()
+                true
+            } catch (e: Exception) {
+                false
+            }
+            if (!deviceOk) {
+                // اسکول ابھی بنا ہی نہیں (پہلی بار ایکٹیویشن): اسکول، کوڈ، پھر ڈیوائس
                 val code = Crypto.schoolCode()
-                batch.set(
-                    db.collection("schools").document(sid),
-                    School(id = sid, name = lic.schoolName, ownerUid = uid, licenseKey = key, code = code)
-                )
-                batch.set(db.collection("schoolCodes").document(code), mapOf("schoolId" to sid, "schoolName" to lic.schoolName))
+                step = "school"
+                db.collection("schools").document(sid)
+                    .set(School(id = sid, name = lic.schoolName, ownerUid = uid, licenseKey = key, code = code)).await()
+                step = "code"
+                db.collection("schoolCodes").document(code)
+                    .set(mapOf("schoolId" to sid, "schoolName" to lic.schoolName)).await()
+                step = "device"
+                devRef.set(devDoc).await()
             }
-            batch.set(
-                db.collection("schools").document(sid).collection("devices").document(uid),
-                DeviceDoc("admin", dev, key, "", System.currentTimeMillis())
-            )
-            batch.commit().await()
 
             Prefs.saveAdminSession(ctx, sid, key)
             me.value = UserProfile("admin", sid, "admin", trL(Prefs.lang(ctx), "ایڈمن", "Admin"), "", "", emptyList(), true)
@@ -382,7 +393,7 @@ object Repo {
             startSession(ctx, "admin")
             null
         } catch (e: Exception) {
-            errText(e)
+            errText(e) + " [" + step + "]"
         }
     }
 
